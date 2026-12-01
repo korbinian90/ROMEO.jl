@@ -224,7 +224,8 @@ function getargs(args::AbstractVector, version)
             insert!(args, length(args), "-p")
         end
     end
-    spec = CLI.Spec("romeo", string(version), OPTIONS)
+    spec = CLI.Spec("romeo", string(version), OPTIONS;
+        description="Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.")
     values = CLI.parse(spec, args)
     values === nothing && return nothing
     return RomeoOptions(values)
