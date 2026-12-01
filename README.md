@@ -1,5 +1,7 @@
 # ROMEO Unwrapping
 
+> **Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.**
+
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://korbinian90.github.io/ROMEO.jl/dev)
 [![Build Status](https://github.com/korbinian90/ROMEO.jl/workflows/CI/badge.svg)](https://github.com/korbinian90/ROMEO.jl/actions/workflows/ci.yml)
 [![Codecov](https://codecov.io/gh/korbinian90/ROMEO.jl/branch/master/graph/badge.svg)](https://codecov.io/gh/korbinian90/ROMEO.jl)
@@ -13,7 +15,7 @@ A compiled command line tool is available under [ROMEO](https://github.com/korbi
 
 ### Usage - command line
 
-Install Julia 1.9 or newer (https://julialang.org)  
+Install Julia 1.10 or newer (https://julialang.org)  
 Copy the file [romeo.jl](https://github.com/korbinian90/ROMEO.jl/blob/master/romeo.jl) from this repository to a convenient location. An alias for `romeo` as `julia <path-to-file>/romeo.jl` might be useful.
 
 ```bash
