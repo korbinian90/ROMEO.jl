@@ -66,6 +66,8 @@ function load_data_and_resolve_args!(opts::RomeoOptions)
 
     neco = opts.number_of_echoes = size(phase, 4)
 
+    opts.phase_offset_correction in ("default off", "on", "off", "monopolar", "bipolar") ||
+        error("--phase-offset-correction must be on, off, monopolar or bipolar, got: $(opts.phase_offset_correction)")
     # activate phase-offset-correction as default (monopolar)
     opts.multi_channel = size(phase, 5) > 1
     if (!isempty(opts.compute_B0) || opts.multi_channel || opts.phase_offset_correction == "on") && !(opts.phase_offset_correction in ("bipolar", "off"))
@@ -166,7 +168,9 @@ function phase_offset_correction!(opts::RomeoOptions, phase, mag, hdr)
     if opts.phase_offset_correction in ("monopolar", "bipolar")
         return run_phase_offset_correction!(opts, phase, mag, hdr)
     end
-    size(phase, 5) == 1 || error("multi-channel data requires phase offset correction, --phase-offset-correction off is not possible")
+    size(phase, 5) == 1 || error(size(phase, 4) == 1 ?
+        "multi-channel data needs at least two echoes for the MCPC-3D-S coil combination" :
+        "multi-channel data requires phase offset correction, --phase-offset-correction off is not possible")
     return as4d(phase), as4d(mag)
 end
 

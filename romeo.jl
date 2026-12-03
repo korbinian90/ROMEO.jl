@@ -17,5 +17,8 @@ catch
     using ROMEO, MriResearchTools
 end
 
+# an environment from an older romeo.jl keeps ROMEO < 2, whose command line needs ArgParse
+pkgversion(ROMEO) < v"2" && error("romeo.jl needs ROMEO 2 or newer: run `import Pkg; Pkg.activate(raw\"$(@__DIR__)\"); Pkg.update()` once")
+
 @time msg = unwrapping_main(ARGS)
 exit(msg)

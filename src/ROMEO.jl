@@ -24,7 +24,7 @@ include("algorithm.jl")
 include("unwrapping.jl")
 include("voxelquality.jl")
 
-unwrapping_main(args...; kwargs...) = @warn("Type `using MriResearchTools` to use this function \n `?unwrapping_main` for argument help")
+unwrapping_main(args...; kwargs...) = error("Type `using MriResearchTools` to use this function \n `?unwrapping_main` for argument help")
 
 export unwrap, unwrap!, unwrap_individual, unwrap_individual!, voxelquality, unwrapping_main
 
