@@ -35,6 +35,8 @@ push!(t, unwrap_test(phase; weights=:romeo4, mag=mag, TEs=TEs, phase2=phase2))
 push!(t, unwrap_test(phase; mag=mag, maxseeds=50))
 push!(t, unwrap_test(phase4D; mag=mag4D, TEs=TEs, template=2))
 push!(t, unwrap_test(phase4D; mag=mag4D, TEs=TEs, template=2, temporal_uncertain_unwrapping=0.9))
+# a magnitude with a single echo is shared by all echoes, as a 3D one is
+@test voxelquality(phase4D; mag=mag4D[:,:,:,[1]], TEs=TEs, template=2) == voxelquality(phase4D; mag=mag4D[:,:,:,1], TEs=TEs, template=2)
 
 # all results should be different
 for i in 1:length(t), j in 1:(i-1)

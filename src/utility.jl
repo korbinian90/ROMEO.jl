@@ -37,6 +37,6 @@ function echo_keyargs(keyargs, ieco, phase2, TEs)
     return args
 end
 # A magnitude with up to three dimensions is shared by all echoes. From four on, trailing
-# dimensions of size one, as in (x, y, z, echo, 1), fold into the echo index.
-select_echo(mag::AbstractArray{<:Any,N}, ieco) where N = N <= 3 ? mag : mag[:,:,:,ieco]
+# dimensions of size one, as in (x, y, z, echo, 1), fold into the echo index; a single echo is shared.
+select_echo(mag::AbstractArray{<:Any,N}, ieco) where N = N <= 3 ? mag : mag[:,:,:,size(mag, 4) == 1 ? 1 : ieco]
 select_echo(mag, ieco) = mag
