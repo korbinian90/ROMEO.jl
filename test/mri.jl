@@ -35,6 +35,8 @@ push!(t, unwrap_test(phase; weights=:romeo4, mag=mag, TEs=TEs, phase2=phase2))
 push!(t, unwrap_test(phase; mag=mag, maxseeds=50))
 push!(t, unwrap_test(phase4D; mag=mag4D, TEs=TEs, template=2))
 push!(t, unwrap_test(phase4D; mag=mag4D, TEs=TEs, template=2, temporal_uncertain_unwrapping=0.9))
+# a magnitude with a single echo is shared by all echoes, as a 3D one is
+@test voxelquality(phase4D; mag=mag4D[:,:,:,[1]], TEs=TEs, template=2) == voxelquality(phase4D; mag=mag4D[:,:,:,1], TEs=TEs, template=2)
 
 # all results should be different
 for i in 1:length(t), j in 1:(i-1)
@@ -54,6 +56,13 @@ for i in 1:length(t), j in 1:(i-1)
 end 
 
 @test unwrap_individual(phase4D; mag=mag4D, TEs=TEs) == unwrap(phase4D; mag=mag4D, TEs=TEs, individual=true)
+
+# a magnitude with a trailing channel dimension, (x, y, z, echo, 1), gives the same echoes
+mag5D = reshape(mag4D, size(mag4D)..., 1)
+@test unwrap_individual(phase4D; mag=mag5D, TEs=TEs) == unwrap_individual(phase4D; mag=mag4D, TEs=TEs)
+@test unwrap(phase4D; mag=mag5D, TEs=TEs) == unwrap(phase4D; mag=mag4D, TEs=TEs)
+# a magnitude without an echo dimension is used for every echo
+@test size(unwrap_individual(zeros(4, 4, 1, 2); mag=ones(4, 4), TEs=[1, 2])) == (4, 4, 1, 2)
 
 ## performance tests (not at beginning to avoid first run overhead)
 if VERSION ≥ v"1.8" # different performance on older julia versions
