@@ -135,6 +135,14 @@ m = "echoes=[1,5} wrongly formatted!"
 m = "Number of chosen echoes is 2 (3 in .nii data), but 5 TEs were specified!"
 @test_throws ErrorException(m) unwrapping_main(["-p", phasefile_me, "-o", tmpdir, "-v", "-t", "[1,2,3,4,5]", "-e", "[1,2]"])
 
+m = "--phase-offset-correction must be on, off, monopolar or bipolar, got: monopol"
+@test_throws ErrorException(m) unwrapping_main(["-p", phasefile_me, "-o", tmpdir, "-t", "[1,2,3]", "--phase-offset-correction", "monopol"])
+
+m = "multi-channel data needs at least two echoes for the MCPC-3D-S coil combination"
+phasefile_1eco_5D = joinpath(tmpdir, "phase_1eco_multi_channel.nii")
+savenii(repeat(niread(phasefile_me)[:,:,:,[1]],1,1,1,1,2), phasefile_1eco_5D)
+@test_throws ErrorException(m) unwrapping_main(["-p", phasefile_1eco_5D, "-o", tmpdir])
+
 m = "size of magnitude and phase does not match!"
 @test_throws ErrorException(m) unwrapping_main(["-p", phasefile_me, "-o", tmpdir, "-v", "-t", "[1,2,3]", "-m", magfile_1eco])
 

@@ -11,11 +11,14 @@
 import Pkg
 Pkg.activate(@__DIR__)
 try
-    using ROMEO, MriResearchTools, ArgParse
+    using ROMEO, MriResearchTools
 catch
-    Pkg.add(["ROMEO", "MriResearchTools", "ArgParse"])
-    using ROMEO, MriResearchTools, ArgParse
+    Pkg.add(["ROMEO", "MriResearchTools"])
+    using ROMEO, MriResearchTools
 end
 
+# an environment from an older romeo.jl keeps ROMEO < 2, whose command line needs ArgParse
+pkgversion(ROMEO) < v"2" && error("romeo.jl needs ROMEO 2 or newer: run `import Pkg; Pkg.activate(raw\"$(@__DIR__)\"); Pkg.update()` once")
+
 @time msg = unwrapping_main(ARGS)
-println(msg)
+exit(msg)
