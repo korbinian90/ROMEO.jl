@@ -227,13 +227,13 @@ unwrapping_main([base_args..., "-o", testpath, "--fix-singularities", "cascade"]
 @test isfile(joinpath(testpath, "phase_correction.nii"))
 @test isfile(joinpath(testpath, "singularities_corrected.nii"))
 
-for mode in ["lsq", "smooth", "inpaint"]
+for mode in ["lsq", "smooth", "inpaint", "relocate"]
     test_romeo([base_args..., "--fix-singularities", mode])
 end
 test_romeo([base_args..., "--fix-singularities", "mask", "--singularity-sigma", "1.0"])
 test_romeo([base_args..., "--fix-singularities", "cascade", "--singularity-sigma", "0.7"])
 
-m = "fix-singularities option 'blub' is undefined! Use one of off, mask, smooth, lsq, inpaint, cascade"
+m = "fix-singularities option 'blub' is undefined! Use one of off, mask, smooth, lsq, inpaint, cascade, relocate"
 @test_throws ErrorException(m) unwrapping_main([phasefile_1eco, "-o", tmpdir, "--fix-singularities", "blub"])
 
 ## test quality map

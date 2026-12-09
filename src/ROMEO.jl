@@ -20,6 +20,6 @@ unwrapping_main(args...; kwargs...) = @warn("Type `using ArgParse` to use this f
 
 export unwrap, unwrap!, unwrap_individual, unwrap_individual!, voxelquality, unwrapping_main
 export detect_singularities, residues, singularity_mask, branchcuts, congruence_error
-export fix_singularities, fix_singularities!
+export fix_singularities, fix_singularities!, weighted_cut_area
 
 end # module

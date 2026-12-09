@@ -67,6 +67,16 @@ for mode in (:lsq, :inpaint, :smooth, :cascade)
     @test 0 < info.nchanged < length(uw) / 3
 end
 
+## :relocate stays congruent, the residues stay as well
+uw = unwrap(ring)
+orig = copy(uw)
+info = fix_singularities!(uw; mode=:relocate)
+@test info.nfixed == 1
+@test maximum(congruence_error(uw, orig)) < 1e-4
+@test uw[.!info.changed] == orig[.!info.changed] # bit identical outside
+@test all(d -> abs(rem2pi(d, RoundNearest)) < 1e-4, info.delta)
+@test residues(uw) == residues(orig)
+
 ## :mask only detects, :off does nothing at all
 uw = unwrap(ring)
 orig = copy(uw)
@@ -130,6 +140,26 @@ top_decile = ph.mag .≥ quantile(vec(ph.mag), 0.9)
 align(x) = x .- 2π * round(median(x .- truth) / 2π)
 rmse(x) = sqrt(sum(abs2, align(x) .- truth) / length(x))
 @test rmse(uw) < 0.7 * rmse(orig)
+
+## :relocate moves the cut out of the tissue without leaving congruence
+bright = ph.mag .> mag_median
+for noise in (0.0, 0.03)
+    phn = noise == 0 ? ph : vein_phantom(; noise)
+    uw_romeo = unwrap(phn.phase; mag=phn.mag)
+    uw_rl = copy(uw_romeo)
+    info_rl = fix_singularities!(uw_rl; mag=phn.mag, mode=:relocate)
+    @test info_rl.nfixed > 0
+    @test maximum(congruence_error(uw_rl, uw_romeo)) < 1e-4
+    @test uw_rl[.!info_rl.changed] == uw_romeo[.!info_rl.changed]
+    @test residues(uw_rl) == residues(uw_romeo)
+    area_romeo = weighted_cut_area(uw_romeo, phn.mag; mask=bright)
+    area_rl = weighted_cut_area(uw_rl, phn.mag; mask=bright)
+    total_romeo = weighted_cut_area(uw_romeo, phn.mag)
+    total_rl = weighted_cut_area(uw_rl, phn.mag)
+    @info "weighted cut area, noise=$noise" above_median_romeo=area_romeo above_median_relocate=area_rl total_romeo total_relocate=total_rl
+    @test area_rl ≤ area_romeo
+    @test total_rl < total_romeo
+end
 
 ## detection on the complex-smoothed signal (`sigma`)
 # noise residues annihilate as ± pairs inside the kernel
