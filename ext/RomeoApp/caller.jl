@@ -243,6 +243,13 @@ function correct_singularities(data, settings)
     end
     settings["verbose"] && println("detect singularities ($mode)...")
     args = Dict{Symbol,Any}(:mode => mode, :detection_sigma => settings["singularity-sigma"])
+    # margins in mm, converted per dimension with the voxel size of the input
+    args[:voxelsize] = Float64.(settings["header"].pixdim[2:4])
+    args[:dilate_mm] = 1.0
+    args[:pad_mm] = 1.0
+    args[:taper_mm] = 1.0
+    args[:persistence_radius_mm] = 1.0
+    args[:gate_radius_mm] = 2.0
     if haskey(data, "mag") args[:mag] = data["mag"] end
     if haskey(data, "mask") args[:mask] = data["mask"] end
     settings["verbose"] && settings["singularity-sigma"] > 0 &&

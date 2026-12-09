@@ -162,7 +162,13 @@ function getargs(args::AbstractVector, version)
                 by a local least-squares solve and "inpaint" replaces the patch
                 harmonically; these are not congruent and only meant for
                 display. The applied correction is written to
-                phase_correction.nii."""
+                phase_correction.nii and the reliability weights (0 in the
+                patches and on untreated singularities) to
+                singularity_weights.nii; with -B the field fit ignores the
+                unreliable echoes of a voxel. For multi-echo or time series
+                data only singularities that persist into an adjacent volume
+                are treated. The patch margins are set in mm (1 mm dilation,
+                padding and taper, 2 mm for the local void gate)."""
             default = "off"
             nargs = '?'
             constant = "mask"
