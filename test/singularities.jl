@@ -154,6 +154,21 @@ brute = [maximum(filter(isfinite, A[max(1, I[1] - r[1]):min(9, I[1] + r[1]),
                                     max(1, I[3] - r[3]):min(8, I[3] + r[3])])) for I in CartesianIndices(A)]
 @test ROMEO.local_maximum(A, r) == brute
 
+## reliability weights: 0 in the patch interiors and on unhandled loops
+uw = unwrap(ring)
+for mode in (:relocate, :mask, :inpaint)
+    info = fix_singularities!(copy(uw); mode)
+    @test info.weights isa Array{Float32,3} && size(info.weights) == sz
+    @test all(info.weights[singularity_mask(s)] .== 0)
+    @test all(info.weights[info.cuts] .== 0) # the ROMEO cut lies inside the patch
+    @test all(info.weights[info.changed] .== 0)
+    @test info.weights[1, 1, 1] == 1 && info.weights[end, end, end] == 1
+    @test 0 < count(iszero, info.weights) < length(uw) / 3
+end
+info = fix_singularities!(copy(uw); mode=:relocate, max_loop_length=10) # only marked
+@test findall(iszero, info.weights) == findall(singularity_mask(s))
+@test all(fix_singularities!(copy(uw); mode=:off).weights .== 1)
+
 ## margins in mm: anisotropic voxels give per-dimension radii
 @test ROMEO.mm_to_voxels(1.0, (0.5, 0.5, 1.0)) == (2, 2, 1)
 @test ROMEO.mm_to_voxels(0.9, (0.3, 0.3, 0.3)) == (3, 3, 3)
@@ -303,6 +318,8 @@ info4 = fix_singularities!(uw4; mag=mag4, mode=:mask)
 @test info4.nchanged == 0 && uw4 == orig4
 info4 = fix_singularities!(uw4; mag=mag4, mode=:cascade)
 @test size(info4.delta) == size(ph4)
+@test size(info4.weights) == size(ph4)
+@test info4.weights[info4.changed] == zeros(Float32, count(info4.changed))
 @test uw4[.!info4.changed] == orig4[.!info4.changed]
 @test info4.nfixed > 0
 

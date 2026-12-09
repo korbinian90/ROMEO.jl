@@ -142,6 +142,10 @@ the input there.
 - `nfixed`/`nskipped`: number of vortex lines that were corrected / only marked
 - `persistent`: per loop, whether it was considered for correction (always
     `true` for 3D input), `npersistent`, `ntransient`
+- `weights`: reliability weights (`Float32`, same size as the phase) for a QSM
+    data term or a multi-echo field fit: `0` inside every patch (corrected, or
+    correctable for `:mask`) and on the voxels of persistent loops that were
+    not handled (too long, too large, no void), `1` elsewhere
 
 ### 4D input
 
@@ -193,7 +197,8 @@ function fix_singularities!(phase::AbstractArray{T,3};
     if mode == :off
         return (; mode, singularities=falses(sz), cuts=falses(sz), changed=falses(sz),
             delta=zeros(T, 0, 0, 0), loops=SingularityLoop[], nloops=0, nfixed=0,
-            nskipped=0, nresidues=0, nchanged=0, persistent=Bool[], npersistent=0, ntransient=0)
+            nskipped=0, nresidues=0, nchanged=0, persistent=Bool[], npersistent=0, ntransient=0,
+            weights=ones(Float32, sz))
     end
 
     mask = tomask(mask)
@@ -216,34 +221,38 @@ function fix_singularities!(phase::AbstractArray{T,3};
     cutmask = facemask_to_voxelmask(cuts)
     growth_mask = something(detection.growth_mask, cutmask)
 
-    if correcting
-        maxmag = magnitude_scale(mag)
-        void = singularity_gate(mag, mask, sz; gate, mag_threshold, maxmag, radius=gate_radius)
-        allowed = isnothing(mask) ? trues(sz) : mask
-        plaq_index = plaquette_index(sing.loops)
-        cuts_components = cut_components(growth_mask, allowed, sz)
-        on_loop = singularity_mask(sing)
-        for (i, loop) in enumerate(sing.loops)
-            (handled[i] || !persistent[i]) && continue
-            is_correctable(loop, void; min_loop_length, max_loop_length, min_void_voxels, require_closed) || continue
-            patch = build_patch(loop, sing, cuts_components, on_loop, plaq_index, sz; dilate, pad, max_patch_voxels)
-            isnothing(patch) && continue
-            box_lo, box_hi, interior, ids = patch
-            # A line that is protected by the length limit must not be modified
-            # just because it shares a patch with a correctable one.
-            any(id -> loop_length(sing.loops[id]) > max_loop_length, ids) && continue
-            lmode = if mode == :cascade
-                loop_length(loop) ≤ small_loop_length ? :smooth : :lsq
-            else
-                mode
-            end
-            fix_patch!(phase, delta, changed, box_lo, box_hi, interior, mag, mask, lmode;
-                sigma, epsilon, maxmag, taper, taper_step)
-            for id in ids
-                handled[id] = true
-            end
+    patches = falses(sz) # interiors of the patches, also for :mask
+    maxmag = magnitude_scale(mag)
+    void = singularity_gate(mag, mask, sz; gate, mag_threshold, maxmag, radius=gate_radius)
+    allowed = isnothing(mask) ? trues(sz) : mask
+    plaq_index = plaquette_index(sing.loops)
+    cuts_components = cut_components(growth_mask, allowed, sz)
+    on_loop = singularity_mask(sing)
+    for (i, loop) in enumerate(sing.loops)
+        (handled[i] || !persistent[i]) && continue
+        is_correctable(loop, void; min_loop_length, max_loop_length, min_void_voxels, require_closed) || continue
+        patch = build_patch(loop, sing, cuts_components, on_loop, plaq_index, sz; dilate, pad, max_patch_voxels)
+        isnothing(patch) && continue
+        box_lo, box_hi, interior, ids = patch
+        # A line that is protected by the length limit must not be modified
+        # just because it shares a patch with a correctable one.
+        any(id -> loop_length(sing.loops[id]) > max_loop_length, ids) && continue
+        for id in ids
+            handled[id] = true
         end
+        for v in interior
+            patches[v] = true
+        end
+        correcting || continue
+        lmode = if mode == :cascade
+            loop_length(loop) ≤ small_loop_length ? :smooth : :lsq
+        else
+            mode
+        end
+        fix_patch!(phase, delta, changed, box_lo, box_hi, interior, mag, mask, lmode;
+            sigma, epsilon, maxmag, taper, taper_step)
     end
+    weights = singularity_weights(patches, sing.loops, persistent, handled)
 
     return (; mode,
         singularities=singularity_mask(sing),
@@ -251,13 +260,26 @@ function fix_singularities!(phase::AbstractArray{T,3};
         changed, delta,
         loops=sing.loops,
         nloops=length(sing.loops),
-        nfixed=count(handled),
-        nskipped=length(sing.loops) - count(handled),
+        nfixed=correcting ? count(handled) : 0,
+        nskipped=length(sing.loops) - (correcting ? count(handled) : 0),
         nresidues=sum(abs, sing.residues),
         nchanged=count(changed),
         persistent,
         npersistent=count(persistent),
-        ntransient=count(!, persistent))
+        ntransient=count(!, persistent),
+        weights)
+end
+
+# 0 where the phase is not reliable: inside every patch (corrected or, for
+# :mask, correctable) and on persistent loops that could not be handled
+function singularity_weights(patches, loops, persistent, handled)
+    weights = ones(Float32, size(patches))
+    weights[patches] .= 0
+    for (i, loop) in enumerate(loops)
+        (persistent[i] && !handled[i]) || continue
+        weights[loop.voxels] .= 0
+    end
+    return weights
 end
 
 # The vortex lines and the branch cuts that the patches grow along have to
@@ -310,6 +332,7 @@ function fix_singularities!(phase::AbstractArray{T,4}; mode=:relocate, mag=nothi
         persistent=[info.persistent for info in infos],
         npersistent=sum(info -> info.npersistent, infos),
         ntransient=sum(info -> info.ntransient, infos),
+        weights=stack4(:weights),
         echoes=infos)
 end
 

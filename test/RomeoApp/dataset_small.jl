@@ -218,6 +218,7 @@ testpath = joinpath(tmpdir, "test_singularities_mask")
 unwrapping_main([base_args..., "-o", testpath, "--fix-singularities"])
 @test isfile(joinpath(testpath, "singularities.nii"))
 @test isfile(joinpath(testpath, "branchcuts.nii"))
+@test isfile(joinpath(testpath, "singularity_weights.nii"))
 @test !isfile(joinpath(testpath, "phase_correction.nii")) # "mask" must not change the phase
 @test niread(joinpath(testpath, "unwrapped.nii")).raw == niread(joinpath(refpath, "unwrapped.nii")).raw
 

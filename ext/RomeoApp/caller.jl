@@ -252,6 +252,8 @@ function correct_singularities(data, settings)
 
     save(UInt8.(info.singularities), "singularities", settings)
     save(UInt8.(info.cuts), "branchcuts", settings)
+    save(info.weights, "singularity_weights", settings)
+    data["singularity_weights"] = info.weights
     if mode != :mask
         save(UInt8.(info.changed), "singularities_corrected", settings)
         save(info.delta, "phase_correction", settings)
