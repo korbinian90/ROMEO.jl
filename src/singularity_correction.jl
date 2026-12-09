@@ -140,6 +140,20 @@ the input there.
     multiples of 2π for `:relocate`)
 - `loops`, `nloops`, `nresidues`, `nchanged`
 - `nfixed`/`nskipped`: number of vortex lines that were corrected / only marked
+- `persistent`: per loop, whether it was considered for correction (always
+    `true` for 3D input), `npersistent`, `ntransient`
+
+### 4D input
+
+The 4th dimension can be echoes or repetitions. The vortex lines of all volumes
+are detected first. With `persistence=true` only persistent loops are
+corrected: loops with a voxel within `persistence_radius` (voxels, default 1) or
+`persistence_radius_mm` (with `voxelsize`) of a loop voxel in an adjacent
+volume. A ring around a vein appears from some echo time on and persists in the
+later echoes, or in every repetition of a time series, while noise residues are
+independent between volumes. Transient loops are reported, they are only
+modified where they share a patch with a persistent loop.
+`persistence` has no effect for a single volume.
 
 # Examples
 ```julia-repl
@@ -164,7 +178,7 @@ function fix_singularities!(phase::AbstractArray{T,3};
         max_patch_voxels=20_000, dilate=2, pad=2, taper=2, dilate_mm=nothing, pad_mm=nothing, taper_mm=nothing,
         gate=:local, gate_radius=5, gate_radius_mm=nothing, mag_threshold=0.2,
         min_void_voxels=1, require_closed=false, epsilon=1e-3,
-        cut_threshold=Float64(π), keyargs...) where T
+        cut_threshold=Float64(π), detection=nothing, correct=nothing, keyargs...) where T
     mode = Symbol(mode)
     mode in SINGULARITY_MODES || throw(ArgumentError("singularity mode '$mode' is undefined! Use one of $(join(SINGULARITY_MODES, ", "))"))
     gate = Symbol(gate)
@@ -179,7 +193,7 @@ function fix_singularities!(phase::AbstractArray{T,3};
     if mode == :off
         return (; mode, singularities=falses(sz), cuts=falses(sz), changed=falses(sz),
             delta=zeros(T, 0, 0, 0), loops=SingularityLoop[], nloops=0, nfixed=0,
-            nskipped=0, nresidues=0, nchanged=0)
+            nskipped=0, nresidues=0, nchanged=0, persistent=Bool[], npersistent=0, ntransient=0)
     end
 
     mask = tomask(mask)
@@ -188,18 +202,19 @@ function fix_singularities!(phase::AbstractArray{T,3};
     pad = margin(pad, pad_mm, voxelsize, "pad")
     gate_radius = margin(gate_radius, gate_radius_mm, voxelsize, "gate_radius")
     taper, taper_step = taper_units(taper, taper_mm, voxelsize, dilate)
-    # The vortex lines and the branch cuts that the patches grow along have to
-    # come from the same field, otherwise the patch is grown along a structure
-    # that has nothing to do with the detected line.
-    detection_phase = detection_sigma > 0 ? smoothed_phase(phase, mag, detection_sigma, mask) : phase
-    sing = detect_singularities(detection_phase; mask)
+    if isnothing(detection)
+        detection = detect_for_correction(phase, mag, mask, detection_sigma, cut_threshold)
+    end
+    sing = detection.sing
+    persistent = isnothing(correct) ? fill(true, length(sing.loops)) : collect(Bool, correct)
+    length(persistent) == length(sing.loops) ||
+        throw(DimensionMismatch("$(length(persistent)) persistence flags for $(length(sing.loops)) loops"))
     cuts = branchcuts(phase; threshold=cut_threshold, mask) # reported: the real jumps of the output
-    growth_cuts = detection_sigma > 0 ? branchcuts(detection_phase; threshold=cut_threshold, mask) : cuts
     changed = falses(sz)
     delta = zeros(T, correcting ? sz : (0, 0, 0))
     handled = falses(length(sing.loops))
     cutmask = facemask_to_voxelmask(cuts)
-    growth_mask = detection_sigma > 0 ? facemask_to_voxelmask(growth_cuts) : cutmask
+    growth_mask = something(detection.growth_mask, cutmask)
 
     if correcting
         maxmag = magnitude_scale(mag)
@@ -209,7 +224,7 @@ function fix_singularities!(phase::AbstractArray{T,3};
         cuts_components = cut_components(growth_mask, allowed, sz)
         on_loop = singularity_mask(sing)
         for (i, loop) in enumerate(sing.loops)
-            handled[i] && continue
+            (handled[i] || !persistent[i]) && continue
             is_correctable(loop, void; min_loop_length, max_loop_length, min_void_voxels, require_closed) || continue
             patch = build_patch(loop, sing, cuts_components, on_loop, plaq_index, sz; dilate, pad, max_patch_voxels)
             isnothing(patch) && continue
@@ -239,16 +254,46 @@ function fix_singularities!(phase::AbstractArray{T,3};
         nfixed=count(handled),
         nskipped=length(sing.loops) - count(handled),
         nresidues=sum(abs, sing.residues),
-        nchanged=count(changed))
+        nchanged=count(changed),
+        persistent,
+        npersistent=count(persistent),
+        ntransient=count(!, persistent))
+end
+
+# The vortex lines and the branch cuts that the patches grow along have to
+# come from the same field, otherwise the patch is grown along a structure that
+# has nothing to do with the detected line.
+function detect_for_correction(phase, mag, mask, detection_sigma, cut_threshold)
+    detection_sigma > 0 || return (; sing=detect_singularities(phase; mask), growth_mask=nothing)
+    detection_phase = smoothed_phase(phase, mag, detection_sigma, mask)
+    sing = detect_singularities(detection_phase; mask)
+    growth_mask = facemask_to_voxelmask(branchcuts(detection_phase; threshold=cut_threshold, mask))
+    return (; sing, growth_mask)
 end
 
 fix_singularities!(phase::LowDim{<:Real}; mag=nothing, mask=nothing, keyargs...) =
     fix_singularities!(to3d(phase); mag=to3d(mag), mask=to3d(mask), keyargs...)
 
-function fix_singularities!(phase::AbstractArray{T,4}; mag=nothing, keyargs...) where T
-    infos = map(1:size(phase, 4)) do i
-        m = isnothing(mag) ? nothing : view(mag, :, :, :, min(i, size(mag, 4)))
-        fix_singularities!(view(phase, :, :, :, i); mag=m, keyargs...)
+function fix_singularities!(phase::AbstractArray{T,4}; mode=:relocate, mag=nothing, mask=nothing,
+        persistence=true, persistence_radius=1, persistence_radius_mm=nothing, voxelsize=nothing,
+        detection_sigma=0, cut_threshold=Float64(π), keyargs...) where T
+    nvol = size(phase, 4)
+    magof(i) = isnothing(mag) ? nothing : view(mag, :, :, :, min(i, size(mag, 4)))
+    volume(i; keyargs...) = fix_singularities!(view(phase, :, :, :, i); mode, mag=magof(i), mask,
+        voxelsize, detection_sigma, cut_threshold, keyargs...)
+    infos = if Symbol(mode) == :off
+        [volume(i; keyargs...) for i in 1:nvol]
+    else
+        mask3 = tomask(mask)
+        detections = [detect_for_correction(view(phase, :, :, :, i), magof(i), mask3, detection_sigma, cut_threshold)
+                      for i in 1:nvol]
+        correct = if persistence && nvol ≥ 2
+            radius = margin(persistence_radius, persistence_radius_mm, voxelsize3(voxelsize), "persistence_radius")
+            classify_persistence([d.sing for d in detections], radius)
+        else
+            [fill(true, length(d.sing.loops)) for d in detections]
+        end
+        [volume(i; detection=detections[i], correct=correct[i], keyargs...) for i in 1:nvol]
     end
     stack4(f) = cat((getfield(info, f) for info in infos)...; dims=4)
     return (; mode=infos[1].mode,
@@ -262,7 +307,24 @@ function fix_singularities!(phase::AbstractArray{T,4}; mag=nothing, keyargs...) 
         nskipped=sum(info -> info.nskipped, infos),
         nresidues=sum(info -> info.nresidues, infos),
         nchanged=sum(info -> info.nchanged, infos),
+        persistent=[info.persistent for info in infos],
+        npersistent=sum(info -> info.npersistent, infos),
+        ntransient=sum(info -> info.ntransient, infos),
         echoes=infos)
+end
+
+# A vortex line around a vein is a property of the anatomy: in an echo train it
+# appears from some echo time on and persists (and grows) in the later echoes,
+# in a time series it is there in every repetition. Noise residues are
+# independent between volumes. A loop is therefore persistent if one of its
+# voxels lies within `radius` of a loop voxel of an adjacent volume.
+function classify_persistence(sings, radius)
+    near = [local_maximum(singularity_mask(s), radius) .> 0 for s in sings]
+    n = length(sings)
+    return map(1:n) do i
+        neighbors = [near[j] for j in (i - 1, i + 1) if 1 ≤ j ≤ n]
+        [any(v -> any(m -> m[v], neighbors), loop.voxels) for loop in sings[i].loops]
+    end
 end
 
 ## margins in voxels or mm

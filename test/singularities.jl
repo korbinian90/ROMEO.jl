@@ -1,4 +1,5 @@
 using Statistics
+using Random
 include("vein_phantom.jl")
 
 @testset "Singularities" begin
@@ -254,6 +255,43 @@ info_ds = fix_singularities!(uw_ds; mag=ph.mag, mode=:cascade, detection_sigma=0
 ## negative control: 1mm, 3T, short TE should not produce singularities at all
 lowres = vein_phantom(; sz=(24, 24, 12), voxelsize=1.0, radius=0.5, B0=3.0, TE=8e-3)
 @test sum(abs, residues(lowres.phase)) == 0
+
+## persistence: a ring that appears and grows over the echoes is physical,
+## noise residues are independent between echoes
+function echo_train(; sz=(40, 32, 16), radii=(0.0, 3.5, 4.5, 5.5), noise=0.08, seed=1)
+    rng = MersenneTwister(seed)
+    c = (14.0, (sz[2] + 1) / 2, (sz[3] + 1) / 2)
+    S = zeros(ComplexF64, sz..., length(radii))
+    for (i, R) in enumerate(radii), I in CartesianIndices(sz)
+        ρ = hypot(I[1] - c[1], I[2] - c[2])
+        dz = I[3] - c[3]
+        ring = R > 0 ? complex(ρ - R, dz) / sqrt((ρ - R)^2 + dz^2 + 1) : 1.0 + 0im
+        lowsnr = I[1] ≥ 28
+        S[I, i] = cis(0.2I[1] + 0.1I[2]) * ring * (lowsnr ? 0.2 : 1.0) +
+                  (lowsnr ? noise * complex(randn(rng), randn(rng)) : 0)
+    end
+    return (; phase=angle.(S), mag=abs.(S))
+end
+et = echo_train()
+info_p = fix_singularities!(copy(et.phase); mag=et.mag, mode=:mask)
+counts = Dict((:ring, true) => 0, (:ring, false) => 0, (:noise, true) => 0, (:noise, false) => 0)
+for e in info_p.echoes, (l, loop) in enumerate(e.loops)
+    kind = any(v -> CartesianIndices(size(et.phase)[1:3])[v][1] ≥ 26, loop.voxels) ? :noise : :ring
+    counts[(kind, e.persistent[l])] += 1
+end
+@info "persistence classification" ring_persistent=counts[(:ring, true)] ring_transient=counts[(:ring, false)] noise_persistent=counts[(:noise, true)] noise_transient=counts[(:noise, false)]
+@test counts[(:ring, true)] == 3 && counts[(:ring, false)] == 0 # echoes 2 to 4
+@test counts[(:noise, false)] > 10
+@test counts[(:noise, true)] < 0.3 * (counts[(:noise, true)] + counts[(:noise, false)])
+@test info_p.npersistent + info_p.ntransient == info_p.nloops
+# only persistent loops are corrected
+uw_p = copy(et.phase)
+info_p = fix_singularities!(uw_p; mag=et.mag, mode=:relocate, gate=:none)
+@test info_p.nfixed ≥ 3
+@test maximum(congruence_error(uw_p, et.phase)) < 1e-4
+info_np = fix_singularities!(copy(et.phase); mag=et.mag, mode=:relocate, gate=:none, persistence=false)
+@test info_np.ntransient == 0
+@test info_np.nfixed > info_p.nfixed
 
 ## 4D
 ph4 = cat(ph.phase, ph.phase; dims=4)
