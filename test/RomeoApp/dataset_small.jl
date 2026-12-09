@@ -228,6 +228,40 @@ unwrapping_main([base_args..., "-o", testpath, "--fix-singularities", "cascade"]
 @test isfile(joinpath(testpath, "phase_correction.nii"))
 @test isfile(joinpath(testpath, "singularities_corrected.nii"))
 
+testpath = joinpath(tmpdir, "test_singularities_relocate_B0")
+unwrapping_main([base_args..., "-o", testpath, "--fix-singularities", "relocate", "-B"])
+for f in ["unwrapped", "singularities", "branchcuts", "phase_correction", "singularity_weights", "B0", "B0_unreliable"]
+    @test isfile(joinpath(testpath, "$f.nii"))
+end
+uw_ref = niread(joinpath(refpath, "unwrapped.nii")).raw
+delta = niread(joinpath(testpath, "phase_correction.nii")).raw
+@test maximum(abs.(rem2pi.(delta, RoundNearest))) < 1e-3 # congruent
+@test size(niread(joinpath(testpath, "singularity_weights.nii")).raw) == size(uw_ref)
+@test size(niread(joinpath(testpath, "B0_unreliable.nii")).raw) == size(uw_ref)[1:3]
+
+## reliability weighted B0: all-ones weights reproduce calculateB0_unwrapped
+RomeoApp = Base.get_extension(ROMEO, :RomeoApp)
+b0_phase = Float32.(niread(joinpath(refpath, "unwrapped.nii")).raw)
+b0_mag = Float32.(niread(magfile_me).raw)
+b0_TEs = [2, 4, 6]
+for weighting in [:phase_snr, :average, :TEs, :mag, :simulated_mag]
+    ref = calculateB0_unwrapped(b0_phase, b0_mag, b0_TEs, weighting)
+    B0w, unreliable = RomeoApp.calculateB0_reliability(b0_phase, b0_mag, b0_TEs, weighting, ones(Float32, size(b0_phase)))
+    @test B0w ≈ ref
+    @test !any(unreliable)
+end
+# zero weight for an echo: the voxel takes its field from the other echoes
+reliability = ones(Float32, size(b0_phase))
+reliability[:, :, :, 3] .= 0
+B0w, _ = RomeoApp.calculateB0_reliability(b0_phase, b0_mag, b0_TEs, :phase_snr, reliability)
+@test B0w ≈ calculateB0_unwrapped(b0_phase[:, :, :, 1:2], b0_mag[:, :, :, 1:2], b0_TEs[1:2], :phase_snr)
+# no reliable echo: fall back to the unweighted value, never NaN
+reliability[1:3, :, :, :] .= 0
+B0w, unreliable = RomeoApp.calculateB0_reliability(b0_phase, b0_mag, b0_TEs, :phase_snr, reliability)
+@test all(unreliable[1:3, :, :]) && !any(unreliable[4:end, :, :])
+@test B0w[1:3, :, :] ≈ calculateB0_unwrapped(b0_phase, b0_mag, b0_TEs, :phase_snr)[1:3, :, :]
+@test all(isfinite, B0w)
+
 for mode in ["lsq", "smooth", "inpaint", "relocate"]
     test_romeo([base_args..., "--fix-singularities", mode])
 end

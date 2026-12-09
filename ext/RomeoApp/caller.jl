@@ -280,10 +280,34 @@ function computeB0(settings, data)
         end
         data["mag"] = to_dim(exp.(-settings["TEs"]/20), 4) # T2*=20ms decay (low value to reduce noise contribution of later echoes)
     end
-    B0 = calculateB0_unwrapped(data["phase"], data["mag"], settings["TEs"], Symbol(settings["B0-phase-weighting"]))
+    weighting = Symbol(settings["B0-phase-weighting"])
+    B0 = if haskey(data, "singularity_weights")
+        B0, unreliable = calculateB0_reliability(data["phase"], data["mag"], settings["TEs"], weighting, data["singularity_weights"])
+        save(UInt8.(unreliable), settings["compute-B0"] * "_unreliable", settings)
+        B0
+    else
+        calculateB0_unwrapped(data["phase"], data["mag"], settings["TEs"], weighting)
+    end
     save(B0, settings["compute-B0"], settings)
     snr = get_B0_snr(data["mag"], settings["TEs"], Symbol(settings["B0-phase-weighting"]))
     save(snr, settings["compute-B0"]*"_snr", settings)
+end
+
+# `calculateB0_unwrapped` with the echo weights of every voxel multiplied by
+# `reliability`, so that a voxel takes its field from the echoes before a
+# singularity appears there. Where no echo is reliable, the unweighted value is
+# kept and the voxel is marked in the returned `unreliable` mask.
+function calculateB0_reliability(phase, mag, TEs, weighting, reliability)
+    dims = 4
+    TEs4 = to_dim(TEs, 4)
+    weight = MriResearchTools.get_B0_phase_weighting(mag, TEs4, weighting) .* reliability
+    B0 = (1000 / 2π) * sum(phase ./ TEs4 .* weight; dims) ./ sum(weight; dims) |> I -> dropdims(I; dims)
+    unreliable = dropdims(all(iszero, reliability; dims); dims)
+    if any(unreliable)
+        B0[unreliable] .= calculateB0_unwrapped(phase, mag, TEs, weighting)[unreliable]
+    end
+    B0[.!isfinite.(B0)] .= 0
+    return B0, unreliable
 end
 
 function write_qualitymap(settings, data, keyargs)
