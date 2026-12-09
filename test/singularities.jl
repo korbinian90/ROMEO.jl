@@ -104,6 +104,29 @@ info = fix_singularities!(copy(uw); mode=:lsq, mag=ones(sz)) # no signal void ->
 info = fix_singularities!(copy(uw); mode=:lsq, mag=ones(sz), min_void_voxels=0)
 @test info.nfixed == 1
 
+## local gate: a void is dark relative to its surroundings, not to the volume
+gsz = (40, 20, 10)
+gmag = [0.1^((I[1] - 1) / (gsz[1] - 1)) for I in CartesianIndices(gsz)] # coil shading 1 -> 0.1
+void_truth = falses(gsz)
+void_truth[30:31, 10:11, 5:6] .= true
+gmag[void_truth] .*= 0.02
+g_global = ROMEO.singularity_gate(gmag, nothing, gsz; gate=:global)
+g_local = ROMEO.singularity_gate(gmag, nothing, gsz; gate=:local, radius=(5, 5, 5))
+@info "void gate on shaded magnitude" true_void=count(void_truth) global_gate=count(g_global) global_false=count(g_global .& .!void_truth) local_gate=count(g_local)
+@test count(g_global .& .!void_truth) > 100 # shaded tissue counts as void
+@test all(g_global[void_truth])
+@test g_local == void_truth
+@test all(ROMEO.singularity_gate(gmag, nothing, gsz; gate=:none))
+@test_throws ArgumentError fix_singularities!(copy(uw); gate=:nonsense)
+# the separable running maximum equals the brute force one, also with NaN
+A = [sin(3I[1] + 5I[2]) * cos(7I[3]) for I in CartesianIndices((9, 7, 8))]
+A[2, 3, 4] = NaN
+r = (2, 1, 3)
+brute = [maximum(filter(isfinite, A[max(1, I[1] - r[1]):min(9, I[1] + r[1]),
+                                    max(1, I[2] - r[2]):min(7, I[2] + r[2]),
+                                    max(1, I[3] - r[3]):min(8, I[3] + r[3])])) for I in CartesianIndices(A)]
+@test ROMEO.local_maximum(A, r) == brute
+
 ## margins in mm: anisotropic voxels give per-dimension radii
 @test ROMEO.mm_to_voxels(1.0, (0.5, 0.5, 1.0)) == (2, 2, 1)
 @test ROMEO.mm_to_voxels(0.9, (0.3, 0.3, 0.3)) == (3, 3, 3)

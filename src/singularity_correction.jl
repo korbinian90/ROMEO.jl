@@ -37,6 +37,7 @@
 # measured phase gradients.
 
 const SINGULARITY_MODES = (:off, :mask, :smooth, :lsq, :inpaint, :cascade, :relocate)
+const SINGULARITY_GATES = (:local, :global, :none)
 
 """
     fix_singularities!(phase; mode=:relocate, mag=nothing, mask=nothing, keyargs...)
@@ -100,8 +101,18 @@ the input there.
     in mm replace `dilate` and `pad`. They are converted per dimension with
     `ceil(mm / voxelsize)`, at least one voxel, so anisotropic voxels get
     anisotropic margins.
-- `mag_threshold=0.2`: magnitude relative to its 95th percentile below which a
-    voxel counts as a signal void
+- `gate=:local`: how a signal void is defined
+    - `:local`: `mag < mag_threshold * localmax`, where `localmax` is the
+        maximum of `mag` in a box of half-width `gate_radius` around the voxel.
+        A void is dark relative to its surroundings, which keeps the gate
+        independent of receive coil shading and of the T2* decay of late echoes.
+    - `:global`: `mag < mag_threshold * quantile(mag, 0.95)`
+    - `:none`: every voxel counts as void
+- `mag_threshold=0.2`: relative magnitude below which a voxel counts as a
+    signal void
+- `gate_radius=5`, `gate_radius_mm`: half-width of the box for the local
+    maximum of the `:local` gate in voxels, or in mm (with `voxelsize`). It has
+    to be larger than the radius of the voids of interest.
 - `min_void_voxels=1`: number of signal void voxels a vortex line has to touch
     to be corrected at all. A singularity is a zero of the complex signal, a
     line without a void is a different phenomenon (e.g. an aliased field
@@ -142,11 +153,14 @@ end
 function fix_singularities!(phase::AbstractArray{T,3};
         mode=:relocate, mag=nothing, mask=nothing, voxelsize=nothing,
         sigma=1.0, detection_sigma=0, small_loop_length=8, min_loop_length=1, max_loop_length=1000,
-        max_patch_voxels=20_000, dilate=2, pad=2, dilate_mm=nothing, pad_mm=nothing, mag_threshold=0.2,
+        max_patch_voxels=20_000, dilate=2, pad=2, dilate_mm=nothing, pad_mm=nothing,
+        gate=:local, gate_radius=5, gate_radius_mm=nothing, mag_threshold=0.2,
         min_void_voxels=1, require_closed=false, epsilon=1e-3,
         cut_threshold=Float64(π), keyargs...) where T
     mode = Symbol(mode)
     mode in SINGULARITY_MODES || throw(ArgumentError("singularity mode '$mode' is undefined! Use one of $(join(SINGULARITY_MODES, ", "))"))
+    gate = Symbol(gate)
+    gate in SINGULARITY_GATES || throw(ArgumentError("singularity gate '$gate' is undefined! Use one of $(join(SINGULARITY_GATES, ", "))"))
     sz = size(phase)
     for (name, arr) in (("mag", mag), ("mask", mask))
         if !isnothing(arr) && size(arr) != sz
@@ -164,6 +178,7 @@ function fix_singularities!(phase::AbstractArray{T,3};
     voxelsize = voxelsize3(voxelsize)
     dilate = margin(dilate, dilate_mm, voxelsize, "dilate")
     pad = margin(pad, pad_mm, voxelsize, "pad")
+    gate_radius = margin(gate_radius, gate_radius_mm, voxelsize, "gate_radius")
     # The vortex lines and the branch cuts that the patches grow along have to
     # come from the same field, otherwise the patch is grown along a structure
     # that has nothing to do with the detected line.
@@ -179,14 +194,14 @@ function fix_singularities!(phase::AbstractArray{T,3};
 
     if correcting
         maxmag = magnitude_scale(mag)
-        gate = singularity_gate(mag, mask, mag_threshold, maxmag, sz)
+        void = singularity_gate(mag, mask, sz; gate, mag_threshold, maxmag, radius=gate_radius)
         allowed = isnothing(mask) ? trues(sz) : mask
         plaq_index = plaquette_index(sing.loops)
         cuts_components = cut_components(growth_mask, allowed, sz)
         on_loop = singularity_mask(sing)
         for (i, loop) in enumerate(sing.loops)
             handled[i] && continue
-            is_correctable(loop, gate; min_loop_length, max_loop_length, min_void_voxels, require_closed) || continue
+            is_correctable(loop, void; min_loop_length, max_loop_length, min_void_voxels, require_closed) || continue
             patch = build_patch(loop, sing, cuts_components, on_loop, plaq_index, sz; dilate, pad, max_patch_voxels)
             isnothing(patch) && continue
             box_lo, box_hi, interior, ids = patch
@@ -269,16 +284,63 @@ magnitude_scale(mag) = isnothing(mag) ? 1.0 : max(eps(), Float64(quantile(filter
 # touch a signal void to be the case we are after. The magnitude weighting of
 # the least-squares solve enforces the same requirement a second time inside
 # the patch.
-function singularity_gate(mag, mask, mag_threshold, maxmag, sz)
-    gate = if isnothing(mag)
+function singularity_gate(mag, mask, sz; gate=:local, mag_threshold=0.2,
+        maxmag=magnitude_scale(mag), radius=(5, 5, 5))
+    void = if isnothing(mag) || gate == :none
         trues(sz)
-    else
+    elseif gate == :global
         BitArray(.!isfinite.(mag) .| (mag .< mag_threshold * maxmag))
+    else
+        localmax = local_maximum(mag, radius3(radius))
+        BitArray(.!isfinite.(mag) .| (mag .< mag_threshold .* localmax))
     end
     if !isnothing(mask)
-        gate .&= mask
+        void .&= mask
     end
-    return gate
+    return void
+end
+
+# Maximum over a box of half-width `r[d]`, separable and O(N) per dimension
+# (van Herk / Gil-Werman). Non-finite values are ignored.
+function local_maximum(A, r)
+    M = Float64[isfinite(a) ? Float64(a) : -Inf for a in A]
+    for d in 1:ndims(M)
+        n = size(M, d)
+        (r[d] > 0 && n > 1) || continue
+        w = 2r[d] + 1
+        line = zeros(n)
+        out = zeros(n)
+        g = zeros(n + 2r[d])
+        h = zeros(n + 2r[d])
+        for I in CartesianIndices(ntuple(t -> t == d ? (1:1) : axes(M, t), ndims(M)))
+            at(j) = CartesianIndex(Base.setindex(Tuple(I), j, d))
+            for j in 1:n
+                line[j] = M[at(j)]
+            end
+            running_max!(out, line, r[d], w, g, h)
+            for j in 1:n
+                M[at(j)] = out[j]
+            end
+        end
+    end
+    return M
+end
+
+# out[i] = maximum(x[i-r:i+r]), with the window clipped at the ends
+function running_max!(out, x, r, w, g, h)
+    n = length(x)
+    m = n + 2r
+    padded(p) = r < p ≤ n + r ? x[p-r] : -Inf
+    for p in 1:m
+        g[p] = (p - 1) % w == 0 ? padded(p) : max(g[p-1], padded(p))
+    end
+    for p in m:-1:1
+        h[p] = (p % w == 0 || p == m) ? padded(p) : max(h[p+1], padded(p))
+    end
+    for i in 1:n
+        out[i] = max(h[i], g[i+w-1])
+    end
+    return out
 end
 
 # A vortex line that leaves the volume or the mask is not closed, but it can
