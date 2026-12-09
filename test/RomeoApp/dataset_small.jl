@@ -261,6 +261,14 @@ B0w, unreliable = RomeoApp.calculateB0_reliability(b0_phase, b0_mag, b0_TEs, :ph
 @test all(unreliable[1:3, :, :]) && !any(unreliable[4:end, :, :])
 @test B0w[1:3, :, :] ≈ calculateB0_unwrapped(b0_phase, b0_mag, b0_TEs, :phase_snr)[1:3, :, :]
 @test all(isfinite, B0w)
+# NaN in an excluded echo does not reach the fit
+b0_nan = copy(b0_phase)
+b0_nan[2, 2, 2, 3] = NaN
+reliability = ones(Float32, size(b0_phase))
+reliability[2, 2, 2, 3] = 0
+B0w, unreliable = RomeoApp.calculateB0_reliability(b0_nan, b0_mag, b0_TEs, :phase_snr, reliability)
+@test B0w[2, 2, 2] ≈ calculateB0_unwrapped(b0_phase[2:2, 2:2, 2:2, 1:2], b0_mag[2:2, 2:2, 2:2, 1:2], b0_TEs[1:2], :phase_snr)[1]
+@test !unreliable[2, 2, 2]
 
 for mode in ["lsq", "smooth", "inpaint", "relocate"]
     test_romeo([base_args..., "--fix-singularities", mode])

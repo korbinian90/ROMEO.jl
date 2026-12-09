@@ -301,7 +301,11 @@ function calculateB0_reliability(phase, mag, TEs, weighting, reliability)
     dims = 4
     TEs4 = to_dim(TEs, 4)
     weight = MriResearchTools.get_B0_phase_weighting(mag, TEs4, weighting) .* reliability
-    B0 = (1000 / 2π) * sum(phase ./ TEs4 .* weight; dims) ./ sum(weight; dims) |> I -> dropdims(I; dims)
+    term = phase ./ TEs4 .* weight
+    excluded = iszero.(reliability) # also drops NaN phase or magnitude of excluded echoes
+    weight[excluded] .= 0
+    term[excluded] .= 0
+    B0 = (1000 / 2π) * sum(term; dims) ./ sum(weight; dims) |> I -> dropdims(I; dims)
     unreliable = dropdims(all(iszero, reliability; dims); dims)
     if any(unreliable)
         B0[unreliable] .= calculateB0_unwrapped(phase, mag, TEs, weighting)[unreliable]

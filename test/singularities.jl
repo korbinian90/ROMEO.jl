@@ -323,4 +323,15 @@ info4 = fix_singularities!(uw4; mag=mag4, mode=:cascade)
 @test uw4[.!info4.changed] == orig4[.!info4.changed]
 @test info4.nfixed > 0
 
+## :relocate also regrows a patch component without a fixed neighbour
+ring = [atan(z - 3, hypot(x - 4, y - 4) - 1.5) for x in 1:7, y in 1:7, z in 1:5]
+ring[4, 4, 3] += 20π
+uw_ring = copy(ring)
+fix_singularities!(uw_ring; mode=:relocate)
+@test all(abs.(rem2pi.(uw_ring .- ring, RoundNearest)) .< 1e-6)
+@test abs(uw_ring[4, 4, 3] - ring[4, 4, 3]) > 10π
+
+## detection only needs no magnitude scale
+@test fix_singularities!(zeros(4, 4, 4); mode=:mask, mag=fill(NaN, 4, 4, 4), gate=:none) isa NamedTuple
+
 end

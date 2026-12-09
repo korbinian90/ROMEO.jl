@@ -376,7 +376,12 @@ function margin(voxels, mm, voxelsize, name)
 end
 
 ## gating: where are we allowed to touch the phase
-magnitude_scale(mag) = isnothing(mag) ? 1.0 : max(eps(), Float64(quantile(filter(isfinite, mag), 0.95)))
+function magnitude_scale(mag)
+    isnothing(mag) && return 1.0
+    values = filter(isfinite, mag)
+    isempty(values) && return 1.0
+    return max(eps(), Float64(quantile(values, 0.95)))
+end
 
 # The physical requirement is "don't change the phase where there is signal".
 # A singularity sits where the complex signal vanishes, so a vortex line has to
@@ -622,16 +627,29 @@ function relocate_patch!(φ, free, valid, mag, box_lo)
         v = lin[J]
         (free[v] && !done[v]) && heap_push!(heap, (edge_weight(u, v), u, v))
     end
+    function grow!()
+        while !isempty(heap)
+            _, u, v = heap_pop!(heap)
+            done[v] && continue
+            target = φ[u] + rem2pi(ψ[v] - ψ[u], RoundNearest)
+            φ[v] = φ0[v] + 2π * round((target - φ0[v]) / 2π)
+            done[v] = true
+            push_neighbors!(v)
+        end
+    end
     for u in eachindex(φ)
         (valid[u] && !free[u]) && push_neighbors!(u)
     end
-    while !isempty(heap)
-        _, u, v = heap_pop!(heap)
-        done[v] && continue
-        target = φ[u] + rem2pi(ψ[v] - ψ[u], RoundNearest)
-        φ[v] = φ0[v] + 2π * round((target - φ0[v]) / 2π)
-        done[v] = true
-        push_neighbors!(v)
+    grow!()
+    # A free component without a fixed neighbour keeps the phase of its
+    # brightest voxel and grows from there.
+    magat(u) = isnothing(mag) ? 1.0 : (m = Float64(mag[box_lo+car[u]-oneunit(box_lo)]); isfinite(m) ? m : 0.0)
+    rest = sort!([u for u in eachindex(φ) if free[u] && !done[u]]; by=magat, rev=true)
+    for s in rest
+        done[s] && continue
+        done[s] = true
+        push_neighbors!(s)
+        grow!()
     end
     return φ
 end
