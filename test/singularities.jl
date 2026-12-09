@@ -104,6 +104,21 @@ info = fix_singularities!(copy(uw); mode=:lsq, mag=ones(sz)) # no signal void ->
 info = fix_singularities!(copy(uw); mode=:lsq, mag=ones(sz), min_void_voxels=0)
 @test info.nfixed == 1
 
+## margins in mm: anisotropic voxels give per-dimension radii
+@test ROMEO.mm_to_voxels(1.0, (0.5, 0.5, 1.0)) == (2, 2, 1)
+@test ROMEO.mm_to_voxels(0.9, (0.3, 0.3, 0.3)) == (3, 3, 3)
+@test ROMEO.mm_to_voxels(0.2, (0.5, 0.5, 1.0)) == (1, 1, 1)
+@test ROMEO.mm_to_voxels(0, (0.5, 0.5, 1.0)) == (0, 0, 0)
+@test length(ROMEO.dilate_voxels(Set([LinearIndices(sz)[16, 16, 8]]), (2, 2, 1), sz, 10^6)) == 5 * 5 * 3
+@test_throws ArgumentError fix_singularities!(copy(uw); dilate_mm=1)
+extent(m) = ntuple(d -> (r = [I[d] for I in findall(m)]; maximum(r) - minimum(r)), 3)
+iso = fix_singularities!(copy(uw); mode=:inpaint, voxelsize=(1, 1, 1), dilate_mm=1, pad_mm=1)
+aniso = fix_singularities!(copy(uw); mode=:inpaint, voxelsize=(0.5, 0.5, 1), dilate_mm=1, pad_mm=1)
+@test iso.nfixed == aniso.nfixed == 1
+@test extent(aniso.changed)[1] > extent(iso.changed)[1]
+@test extent(aniso.changed)[2] > extent(iso.changed)[2]
+@test extent(aniso.changed)[3] == extent(iso.changed)[3]
+
 ## non-mutating version
 fixed, info = fix_singularities(uw; mode=:cascade)
 @test uw == orig

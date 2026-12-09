@@ -92,9 +92,14 @@ the input there.
 - `max_loop_length=1000`: longer loops are only marked, never touched. This is
     the fallback that protects real pathology (microbleeds, implants).
 - `max_patch_voxels=20000`: larger patches are only marked
-- `dilate=2`: dilation of the vortex line and its branch cut surface, defines
-    the corrected region
-- `pad=2`: width of the Dirichlet boundary ring around the patch
+- `dilate=2`: dilation of the vortex line and its branch cut surface in
+    voxels, defines the corrected region. An integer or one value per dimension.
+- `pad=2`: width of the fixed boundary ring around the patch in voxels
+- `voxelsize=nothing`: voxel size in mm, required by the `*_mm` keywords
+- `dilate_mm`, `pad_mm`: if given (together with `voxelsize`), these margins
+    in mm replace `dilate` and `pad`. They are converted per dimension with
+    `ceil(mm / voxelsize)`, at least one voxel, so anisotropic voxels get
+    anisotropic margins.
 - `mag_threshold=0.2`: magnitude relative to its 95th percentile below which a
     voxel counts as a signal void
 - `min_void_voxels=1`: number of signal void voxels a vortex line has to touch
@@ -135,9 +140,9 @@ function fix_singularities(phase; keyargs...)
 end
 
 function fix_singularities!(phase::AbstractArray{T,3};
-        mode=:relocate, mag=nothing, mask=nothing,
+        mode=:relocate, mag=nothing, mask=nothing, voxelsize=nothing,
         sigma=1.0, detection_sigma=0, small_loop_length=8, min_loop_length=1, max_loop_length=1000,
-        max_patch_voxels=20_000, dilate=2, pad=2, mag_threshold=0.2,
+        max_patch_voxels=20_000, dilate=2, pad=2, dilate_mm=nothing, pad_mm=nothing, mag_threshold=0.2,
         min_void_voxels=1, require_closed=false, epsilon=1e-3,
         cut_threshold=Float64(π), keyargs...) where T
     mode = Symbol(mode)
@@ -156,6 +161,9 @@ function fix_singularities!(phase::AbstractArray{T,3};
     end
 
     mask = tomask(mask)
+    voxelsize = voxelsize3(voxelsize)
+    dilate = margin(dilate, dilate_mm, voxelsize, "dilate")
+    pad = margin(pad, pad_mm, voxelsize, "pad")
     # The vortex lines and the branch cuts that the patches grow along have to
     # come from the same field, otherwise the patch is grown along a structure
     # that has nothing to do with the detected line.
@@ -233,6 +241,26 @@ function fix_singularities!(phase::AbstractArray{T,4}; mag=nothing, keyargs...) 
         echoes=infos)
 end
 
+## margins in voxels or mm
+voxelsize3(::Nothing) = nothing
+function voxelsize3(voxelsize)
+    vs = ntuple(d -> d ≤ length(voxelsize) ? Float64(voxelsize[d]) : 1.0, 3)
+    return map(x -> (isfinite(x) && x > 0) ? x : 1.0, vs)
+end
+
+radius3(r::Integer) = (Int(r), Int(r), Int(r))
+radius3(r) = ntuple(d -> d ≤ length(r) ? Int(r[d]) : 0, 3)
+
+# rounded to 6 digits, so that e.g. 0.9 mm / 0.3 mm gives 3 and not 4
+mm_to_voxels(mm, voxelsize) =
+    ntuple(d -> mm > 0 ? max(1, ceil(Int, round(mm / voxelsize[d]; digits=6))) : 0, 3)
+
+function margin(voxels, mm, voxelsize, name)
+    isnothing(mm) && return radius3(voxels)
+    isnothing(voxelsize) && throw(ArgumentError("`$(name)_mm` requires `voxelsize`"))
+    return mm_to_voxels(mm, voxelsize)
+end
+
 ## gating: where are we allowed to touch the phase
 magnitude_scale(mag) = isnothing(mag) ? 1.0 : max(eps(), Float64(quantile(filter(isfinite, mag), 0.95)))
 
@@ -283,8 +311,8 @@ function build_patch(loop, sing, cuts_components, on_loop, plaq_index, sz; dilat
     isnothing(interior) && return nothing
 
     lo, hi = voxel_bounds(interior, sz)
-    box_lo = CartesianIndex(ntuple(d -> max(1, lo[d] - pad), 3))
-    box_hi = CartesianIndex(ntuple(d -> min(sz[d], hi[d] + pad), 3))
+    box_lo = CartesianIndex(ntuple(d -> max(1, lo[d] - pad[d]), 3))
+    box_hi = CartesianIndex(ntuple(d -> min(sz[d], hi[d] + pad[d]), 3))
 
     # The net charge crossing the patch boundary has to be zero, otherwise the
     # boundary condition is inconsistent and the error is smeared over the
@@ -358,7 +386,7 @@ function dilate_voxels(seed, r, sz, limit)
     lin = LinearIndices(sz)
     for v in seed
         I = car[v]
-        for J in CartesianIndices(ntuple(d -> max(1, I[d] - r):min(sz[d], I[d] + r), 3))
+        for J in CartesianIndices(ntuple(d -> max(1, I[d] - r[d]):min(sz[d], I[d] + r[d]), 3))
             push!(out, lin[J])
         end
         length(out) > limit && return nothing
