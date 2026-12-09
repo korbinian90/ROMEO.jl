@@ -104,6 +104,32 @@ info = fix_singularities!(copy(uw); mode=:lsq, mag=ones(sz)) # no signal void ->
 info = fix_singularities!(copy(uw); mode=:lsq, mag=ones(sz), min_void_voxels=0)
 @test info.nfixed == 1
 
+## taper: smooth (C1) join of the non-congruent correction at the patch edge
+# largest second difference of the correction across the patch edge
+function edge_kink(info)
+    δ, inner, k = info.delta, info.changed, 0.0
+    for d in 1:3, I in CartesianIndices(δ)
+        e = ROMEO.unitindex(d)
+        (checkbounds(Bool, δ, I - e) && checkbounds(Bool, δ, I + e)) || continue
+        stencil = (inner[I-e], inner[I], inner[I+e])
+        (any(stencil) && !all(stencil)) || continue
+        k = max(k, abs(δ[I-e] - 2δ[I] + δ[I+e]))
+    end
+    return k
+end
+uw = unwrap(ring)
+kinks = map((0, 2)) do taper
+    u = copy(uw)
+    info = fix_singularities!(u; mode=:inpaint, taper)
+    @test info.nfixed == 1
+    @test count(branchcuts(u)) == 0 # the taper does not reach the cut
+    edge_kink(info)
+end
+@info "kink at the patch edge (:inpaint)" no_taper=kinks[1] taper_2=kinks[2]
+@test kinks[2] < 0.75 * kinks[1]
+@test ROMEO.taper_units(10, nothing, nothing, (2, 2, 1))[1] == 2 # limited to dilate + 1
+@test ROMEO.taper_units(2, 1.0, (0.25, 0.25, 0.25), (4, 4, 4)) == (1.0, (0.25, 0.25, 0.25))
+
 ## local gate: a void is dark relative to its surroundings, not to the volume
 gsz = (40, 20, 10)
 gmag = [0.1^((I[1] - 1) / (gsz[1] - 1)) for I in CartesianIndices(gsz)] # coil shading 1 -> 0.1

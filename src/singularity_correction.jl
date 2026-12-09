@@ -96,9 +96,17 @@ the input there.
 - `dilate=2`: dilation of the vortex line and its branch cut surface in
     voxels, defines the corrected region. An integer or one value per dimension.
 - `pad=2`: width of the fixed boundary ring around the patch in voxels
+- `taper=2`: width of the smooth join in voxels for the non-congruent modes.
+    The Dirichlet solution is continuous at the patch edge but has a kink, which
+    Laplacian based steps (background field removal, Laplacian unwrapping) read
+    as a sheet of sources. The correction is therefore multiplied with the
+    smoothstep `3t² - 2t³`, `t = clamp(d / taper, 0, 1)`, where `d` is the
+    distance to the nearest voxel outside of the patch. `taper` is limited to
+    `dilate + 1` voxels, so that the taper never reaches the vortex line or the
+    branch cut. `0` disables it, `:relocate` and `:mask` never use it.
 - `voxelsize=nothing`: voxel size in mm, required by the `*_mm` keywords
-- `dilate_mm`, `pad_mm`: if given (together with `voxelsize`), these margins
-    in mm replace `dilate` and `pad`. They are converted per dimension with
+- `dilate_mm`, `pad_mm`, `taper_mm`: if given (together with `voxelsize`), these
+    margins in mm replace `dilate`, `pad` and `taper`. They are converted per dimension with
     `ceil(mm / voxelsize)`, at least one voxel, so anisotropic voxels get
     anisotropic margins.
 - `gate=:local`: how a signal void is defined
@@ -153,7 +161,7 @@ end
 function fix_singularities!(phase::AbstractArray{T,3};
         mode=:relocate, mag=nothing, mask=nothing, voxelsize=nothing,
         sigma=1.0, detection_sigma=0, small_loop_length=8, min_loop_length=1, max_loop_length=1000,
-        max_patch_voxels=20_000, dilate=2, pad=2, dilate_mm=nothing, pad_mm=nothing,
+        max_patch_voxels=20_000, dilate=2, pad=2, taper=2, dilate_mm=nothing, pad_mm=nothing, taper_mm=nothing,
         gate=:local, gate_radius=5, gate_radius_mm=nothing, mag_threshold=0.2,
         min_void_voxels=1, require_closed=false, epsilon=1e-3,
         cut_threshold=Float64(π), keyargs...) where T
@@ -179,6 +187,7 @@ function fix_singularities!(phase::AbstractArray{T,3};
     dilate = margin(dilate, dilate_mm, voxelsize, "dilate")
     pad = margin(pad, pad_mm, voxelsize, "pad")
     gate_radius = margin(gate_radius, gate_radius_mm, voxelsize, "gate_radius")
+    taper, taper_step = taper_units(taper, taper_mm, voxelsize, dilate)
     # The vortex lines and the branch cuts that the patches grow along have to
     # come from the same field, otherwise the patch is grown along a structure
     # that has nothing to do with the detected line.
@@ -214,7 +223,7 @@ function fix_singularities!(phase::AbstractArray{T,3};
                 mode
             end
             fix_patch!(phase, delta, changed, box_lo, box_hi, interior, mag, mask, lmode;
-                sigma, epsilon, maxmag)
+                sigma, epsilon, maxmag, taper, taper_step)
             for id in ids
                 handled[id] = true
             end
@@ -597,11 +606,56 @@ end
 weighted_cut_area(unwrapped::LowDim{<:Real}, mag; mask=nothing, keyargs...) =
     weighted_cut_area(to3d(unwrapped), to3d(mag); mask=to3d(mask), keyargs...)
 
+## smooth join at the patch edge
+function taper_units(taper, taper_mm, voxelsize, dilate)
+    len, step = if isnothing(taper_mm)
+        Float64(taper), (1.0, 1.0, 1.0)
+    else
+        isnothing(voxelsize) && throw(ArgumentError("`taper_mm` requires `voxelsize`"))
+        Float64(taper_mm), voxelsize
+    end
+    # The vortex line and the cut are at least dilate + 1 voxels away from the
+    # patch edge, there the full correction is needed.
+    len = min(len, minimum(d -> (dilate[d] + 1) * step[d], 1:3))
+    return max(len, 0.0), step
+end
+
+function taper_correction!(φ, φ0, inner, taper, step)
+    dist = distance_to_outside(inner, step)
+    for L in eachindex(φ)
+        inner[L] || continue
+        t = clamp(dist[L] / taper, 0.0, 1.0)
+        φ[L] = φ0[L] + t^2 * (3 - 2t) * (φ[L] - φ0[L])
+    end
+    return φ
+end
+
+# city block distance to the nearest voxel with `inner == false`, separable
+function distance_to_outside(inner, step)
+    dist = [v ? Inf : 0.0 for v in inner]
+    for d in 1:3
+        n = size(dist, d)
+        n > 1 || continue
+        for I in CartesianIndices(ntuple(t -> t == d ? (1:1) : axes(dist, t), 3))
+            at(j) = CartesianIndex(Base.setindex(Tuple(I), j, d))
+            for j in 2:n
+                dist[at(j)] = min(dist[at(j)], dist[at(j - 1)] + step[d])
+            end
+            for j in n-1:-1:1
+                dist[at(j)] = min(dist[at(j)], dist[at(j + 1)] + step[d])
+            end
+        end
+    end
+    return dist
+end
+
 ## local weighted least-squares solve
-function fix_patch!(phase, delta, changed, box_lo, box_hi, interior, mag, mask, lmode; sigma, epsilon, maxmag)
+function fix_patch!(phase, delta, changed, box_lo, box_hi, interior, mag, mask, lmode;
+        sigma, epsilon, maxmag, taper=0, taper_step=(1.0, 1.0, 1.0))
     bsz = Tuple(box_hi - box_lo) .+ 1
     lin = LinearIndices(size(phase))
     φ = zeros(Float64, bsz)
+    inner = falses(bsz)
     free = falses(bsz)
     valid = falses(bsz)
     for L in CartesianIndices(bsz)
@@ -609,17 +663,20 @@ function fix_patch!(phase, delta, changed, box_lo, box_hi, interior, mag, mask, 
         p = Float64(phase[I])
         φ[L] = isfinite(p) ? p : 0.0
         valid[L] = isfinite(p) && (isnothing(mask) || mask[I])
-        free[L] = valid[L] && (lin[I] in interior)
+        inner[L] = lin[I] in interior
+        free[L] = valid[L] && inner[L]
     end
     any(free) || return
 
     if lmode == :relocate
         relocate_patch!(φ, free, valid, mag, box_lo)
     else
+        φ0 = copy(φ)
         W = zeros(Float64, 3, bsz...)
         D = zeros(Float64, 3, bsz...)
         edge_terms!(W, D, phase, mag, box_lo, valid, lmode, sigma, maxmag, epsilon)
         solve_lsq!(φ, free, W, D)
+        taper > 0 && taper_correction!(φ, φ0, inner, taper, taper_step)
     end
 
     for L in CartesianIndices(bsz)
