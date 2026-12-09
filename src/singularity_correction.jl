@@ -73,6 +73,11 @@ All modes except `:relocate` and `:mask` change the phase by values that are not
 multiples of 2π inside the patches, the output is then no longer congruent to
 the input there.
 
+Which mode to use: for SWI `:relocate`. For QSM `:relocate` or `:mask`, together
+with the returned `weights` as data term weight. Never `:inpaint` for QSM: a
+harmonic field inside the patch means "no source there", but the vein is the
+source. `:smooth`, `:lsq` and `:cascade` are only meant for display.
+
 ### Optional keyword arguments
 
 - `mag`: magnitude, used for the edge weights and for the gate
