@@ -228,14 +228,12 @@ unwrapping_main([base_args..., "-o", testpath, "--fix-singularities", "cascade"]
 @test isfile(joinpath(testpath, "phase_correction.nii"))
 @test isfile(joinpath(testpath, "singularities_corrected.nii"))
 
-testpath = joinpath(tmpdir, "test_singularities_relocate_B0")
-unwrapping_main([base_args..., "-o", testpath, "--fix-singularities", "relocate", "-B"])
-for f in ["unwrapped", "singularities", "branchcuts", "phase_correction", "singularity_weights", "B0", "B0_unreliable"]
+testpath = joinpath(tmpdir, "test_singularities_mask_B0")
+unwrapping_main([base_args..., "-o", testpath, "--fix-singularities", "mask", "-B"])
+for f in ["unwrapped", "singularities", "branchcuts", "singularity_weights", "B0", "B0_unreliable"]
     @test isfile(joinpath(testpath, "$f.nii"))
 end
 uw_ref = niread(joinpath(refpath, "unwrapped.nii")).raw
-delta = niread(joinpath(testpath, "phase_correction.nii")).raw
-@test maximum(abs.(rem2pi.(delta, RoundNearest))) < 1e-3 # congruent
 @test size(niread(joinpath(testpath, "singularity_weights.nii")).raw) == size(uw_ref)
 @test size(niread(joinpath(testpath, "B0_unreliable.nii")).raw) == size(uw_ref)[1:3]
 
@@ -270,13 +268,13 @@ B0w, unreliable = RomeoApp.calculateB0_reliability(b0_nan, b0_mag, b0_TEs, :phas
 @test B0w[2, 2, 2] ≈ calculateB0_unwrapped(b0_phase[2:2, 2:2, 2:2, 1:2], b0_mag[2:2, 2:2, 2:2, 1:2], b0_TEs[1:2], :phase_snr)[1]
 @test !unreliable[2, 2, 2]
 
-for mode in ["lsq", "smooth", "inpaint", "relocate"]
+for mode in ["lsq", "smooth", "inpaint"]
     test_romeo([base_args..., "--fix-singularities", mode])
 end
 test_romeo([base_args..., "--fix-singularities", "mask", "--singularity-sigma", "1.0"])
 test_romeo([base_args..., "--fix-singularities", "cascade", "--singularity-sigma", "0.7"])
 
-m = "fix-singularities option 'blub' is undefined! Use one of off, mask, smooth, lsq, inpaint, cascade, relocate"
+m = "fix-singularities option 'blub' is undefined! Use one of off, mask, smooth, lsq, inpaint, cascade"
 @test_throws ErrorException(m) unwrapping_main([phasefile_1eco, "-o", tmpdir, "--fix-singularities", "blub"])
 
 ## test quality map

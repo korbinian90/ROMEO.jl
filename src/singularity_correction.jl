@@ -10,12 +10,9 @@
 # All modes work on a patch, a box around the vortex line and its branch cut
 # surface, and keep everything outside of it bit-identical.
 #
-#   :relocate  congruent: the patch interior is grown again from the fixed
-#              voxels around it with magnitude weights, which moves the
-#              unavoidable cut into the signal void
 #   :mask      no correction, only detection
 #
-# The other modes give up congruence inside the patch and solve the local
+# The correcting modes give up congruence inside the patch and solve the local
 # weighted least-squares problem
 #
 #   min_φ Σ_ij W_ij (φ_i - φ_j - D_ij)²    with Dirichlet boundary conditions
@@ -36,11 +33,11 @@
 # without a second code path, and voxels with good signal (large w) keep their
 # measured phase gradients.
 
-const SINGULARITY_MODES = (:off, :mask, :smooth, :lsq, :inpaint, :cascade, :relocate)
+const SINGULARITY_MODES = (:off, :mask, :smooth, :lsq, :inpaint, :cascade)
 const SINGULARITY_GATES = (:local, :global, :none)
 
 """
-    fix_singularities!(phase; mode=:relocate, mag=nothing, mask=nothing, keyargs...)
+    fix_singularities!(phase; mode=:cascade, mag=nothing, mask=nothing, keyargs...)
     fix_singularities(phase; keyargs...) -> (phase, info)
 
 Detect phase singularities in the unwrapped `phase` and remove them locally.
@@ -56,11 +53,6 @@ outputs, `phase` is modified in place.
 - `:off`: do nothing
 - `:mask`: only detect, don't touch the phase. The mask can be used as a data
     term weight for a downstream QSM inversion.
-- `:relocate`: congruent. The patch interior is unwrapped again by
-    quality-guided region growing from the fixed voxels around it, with the
-    edge weight `min(mag_i, mag_j) * (1 - |Δψ_ij|/π)`. The output differs from
-    the input only by multiples of 2π, the residues stay, but the branch cut
-    moves onto the weakest edges, into the signal void.
 - `:cascade`: `:smooth` for small loops, `:lsq` for larger ones
 - `:smooth`: complex smoothing with `sigma` annihilates ± pairs inside the
     kernel width. Only suitable for small loops, the winding number of a large
@@ -69,14 +61,14 @@ outputs, `phase` is modified in place.
 - `:inpaint`: harmonic inpainting in the patch (discards the intravascular
     phase, use as a control arm)
 
-All modes except `:relocate` and `:mask` change the phase by values that are not
+All modes except `:mask` change the phase by values that are not
 multiples of 2π inside the patches, the output is then no longer congruent to
 the input there.
 
-Which mode to use: for SWI `:relocate`. For QSM `:relocate` or `:mask`, together
-with the returned `weights` as data term weight. Never `:inpaint` for QSM: a
-harmonic field inside the patch means "no source there", but the vein is the
-source. `:smooth`, `:lsq` and `:cascade` are only meant for display.
+Which mode to use: for QSM `:mask`, with the returned `weights` as data term
+weight. Never `:inpaint` for QSM: a harmonic field inside the patch means "no
+source there", but the vein is the source. `:smooth`, `:lsq` and `:cascade`
+are only meant for display and SWI.
 
 ### Optional keyword arguments
 
@@ -108,7 +100,7 @@ source. `:smooth`, `:lsq` and `:cascade` are only meant for display.
     smoothstep `3t² - 2t³`, `t = clamp(d / taper, 0, 1)`, where `d` is the
     distance to the nearest voxel outside of the patch. `taper` is limited to
     `dilate + 1` voxels, so that the taper never reaches the vortex line or the
-    branch cut. `0` disables it, `:relocate` and `:mask` never use it.
+    branch cut. `0` disables it, `:mask` never uses it.
 - `voxelsize=nothing`: voxel size in mm, required by the `*_mm` keywords
 - `dilate_mm`, `pad_mm`, `taper_mm`: if given (together with `voxelsize`), these
     margins in mm replace `dilate`, `pad` and `taper`. They are converted per dimension with
@@ -141,8 +133,7 @@ source. `:smooth`, `:lsq` and `:cascade` are only meant for display.
 - `singularities`: voxel mask of all detected vortex lines
 - `cuts`: voxel mask of the remaining branch cuts (jumps > `cut_threshold`)
 - `changed`: voxel mask of the actually corrected voxels
-- `delta`: the correction `φ_corrected - φ_ROMEO` (empty for `:mask`/`:off`,
-    multiples of 2π for `:relocate`)
+- `delta`: the correction `φ_corrected - φ_ROMEO` (empty for `:mask`/`:off`)
 - `loops`, `nloops`, `nresidues`, `nchanged`
 - `nfixed`/`nskipped`: number of vortex lines that were corrected / only marked
 - `persistent`: per loop, whether it was considered for correction (always
@@ -167,7 +158,7 @@ modified where they share a patch with a persistent loop.
 # Examples
 ```julia-repl
 julia> unwrapped = unwrap(phase; mag, TEs);
-julia> info = fix_singularities!(unwrapped; mag, mode=:relocate);
+julia> info = fix_singularities!(unwrapped; mag, mode=:cascade);
 julia> info.nfixed, info.nskipped
 julia> savenii(info.singularities, "singularities.nii"; header=header(phase));
 ```
@@ -182,7 +173,7 @@ function fix_singularities(phase; keyargs...)
 end
 
 function fix_singularities!(phase::AbstractArray{T,3};
-        mode=:relocate, mag=nothing, mask=nothing, voxelsize=nothing,
+        mode=:cascade, mag=nothing, mask=nothing, voxelsize=nothing,
         sigma=1.0, detection_sigma=0, small_loop_length=8, min_loop_length=1, max_loop_length=1000,
         max_patch_voxels=20_000, dilate=2, pad=2, taper=2, dilate_mm=nothing, pad_mm=nothing, taper_mm=nothing,
         gate=:local, gate_radius=5, gate_radius_mm=nothing, mag_threshold=0.2,
@@ -301,7 +292,7 @@ end
 fix_singularities!(phase::LowDim{<:Real}; mag=nothing, mask=nothing, keyargs...) =
     fix_singularities!(to3d(phase); mag=to3d(mag), mask=to3d(mask), keyargs...)
 
-function fix_singularities!(phase::AbstractArray{T,4}; mode=:relocate, mag=nothing, mask=nothing,
+function fix_singularities!(phase::AbstractArray{T,4}; mode=:cascade, mag=nothing, mask=nothing,
         persistence=true, persistence_radius=1, persistence_radius_mm=nothing, voxelsize=nothing,
         detection_sigma=0, cut_threshold=Float64(π), keyargs...) where T
     nvol = size(phase, 4)
@@ -596,125 +587,6 @@ function touching_loops(interior, sing, on_loop, (plaq_keys, plaq_ids), sz)
     return ids
 end
 
-## congruent cut relocation
-# The interior of the patch is unwrapped again by quality-guided region growing
-# (a maximum spanning tree), starting from the fixed voxels around it. Every
-# voxel only receives the wrapped difference to its parent, so the result stays
-# congruent and the residues stay where they are. What changes is the branch
-# cut: it ends up on the edges that are never taken by the tree, the ones with
-# the lowest magnitude and phase coherence, i.e. inside the signal void.
-function relocate_patch!(φ, free, valid, mag, box_lo)
-    bsz = size(φ)
-    car = CartesianIndices(bsz)
-    lin = LinearIndices(bsz)
-    φ0 = copy(φ)
-    ψ = rem2pi.(φ0, RoundNearest)
-    # An edge is trusted if both voxels have signal and the wrapped difference
-    # is far from the ambiguous ±π.
-    function edge_weight(u, v)
-        coherence = 1 - abs(rem2pi(ψ[v] - ψ[u], RoundNearest)) / π
-        isnothing(mag) && return coherence
-        a = Float64(mag[box_lo+car[u]-oneunit(box_lo)])
-        b = Float64(mag[box_lo+car[v]-oneunit(box_lo)])
-        w = min(a, b) * coherence
-        return isfinite(w) ? w : 0.0
-    end
-    done = .!free
-    heap = Tuple{Float64,Int,Int}[]
-    push_neighbors!(u) = for d in 1:3, s in (-1, 1)
-        J = car[u] + s * unitindex(d)
-        checkbounds(Bool, free, J) || continue
-        v = lin[J]
-        (free[v] && !done[v]) && heap_push!(heap, (edge_weight(u, v), u, v))
-    end
-    function grow!()
-        while !isempty(heap)
-            _, u, v = heap_pop!(heap)
-            done[v] && continue
-            target = φ[u] + rem2pi(ψ[v] - ψ[u], RoundNearest)
-            φ[v] = φ0[v] + 2π * round((target - φ0[v]) / 2π)
-            done[v] = true
-            push_neighbors!(v)
-        end
-    end
-    for u in eachindex(φ)
-        (valid[u] && !free[u]) && push_neighbors!(u)
-    end
-    grow!()
-    # A free component without a fixed neighbour keeps the phase of its
-    # brightest voxel and grows from there.
-    magat(u) = isnothing(mag) ? 1.0 : (m = Float64(mag[box_lo+car[u]-oneunit(box_lo)]); isfinite(m) ? m : 0.0)
-    rest = sort!([u for u in eachindex(φ) if free[u] && !done[u]]; by=magat, rev=true)
-    for s in rest
-        done[s] && continue
-        done[s] = true
-        push_neighbors!(s)
-        grow!()
-    end
-    return φ
-end
-
-# binary max-heap on the first tuple element
-function heap_push!(h, x)
-    push!(h, x)
-    i = length(h)
-    while i > 1
-        p = i ÷ 2
-        h[p][1] ≥ h[i][1] && break
-        h[p], h[i] = h[i], h[p]
-        i = p
-    end
-    return h
-end
-
-function heap_pop!(h)
-    top = h[1]
-    last = pop!(h)
-    isempty(h) && return top
-    h[1] = last
-    i, n = 1, length(h)
-    while true
-        l, r, m = 2i, 2i + 1, i
-        (l ≤ n && h[l][1] > h[m][1]) && (m = l)
-        (r ≤ n && h[r][1] > h[m][1]) && (m = r)
-        m == i && break
-        h[m], h[i] = h[i], h[m]
-        i = m
-    end
-    return top
-end
-
-"""
-    weighted_cut_area(unwrapped, mag; mask=nothing, threshold=π)
-
-Sum of `min(mag[i], mag[j])` over all pairs of neighboring voxels `i`, `j` at
-which `unwrapped` jumps by more than `threshold`. A branch cut in the signal
-void costs (almost) nothing, a branch cut through tissue costs its magnitude.
-With `mask`, only pairs with both voxels inside the mask are counted.
-"""
-function weighted_cut_area(unwrapped::AbstractArray{<:Real,3}, mag; mask=nothing, threshold=Float64(π))
-    sz = size(unwrapped)
-    size(mag) == sz || throw(DimensionMismatch("size of mag is $(size(mag)), but the phase is $sz"))
-    mask = tomask(mask)
-    area = 0.0
-    for d in 1:3
-        e = unitindex(d)
-        for I in CartesianIndices(ntuple(t -> 1:(sz[t] - (t == d)), 3))
-            J = I + e
-            isnothing(mask) || (mask[I] && mask[J]) || continue
-            jump = unwrapped[J] - unwrapped[I]
-            (isfinite(jump) && abs(jump) > threshold) || continue
-            w = min(Float64(mag[I]), Float64(mag[J]))
-            isfinite(w) && (area += w)
-        end
-    end
-    return area
-end
-
-weighted_cut_area(unwrapped::LowDim{<:Real}, mag; mask=nothing, keyargs...) =
-    weighted_cut_area(to3d(unwrapped), to3d(mag); mask=to3d(mask), keyargs...)
-
-## smooth join at the patch edge
 function taper_units(taper, taper_mm, voxelsize, dilate)
     len, step = if isnothing(taper_mm)
         Float64(taper), (1.0, 1.0, 1.0)
@@ -776,16 +648,12 @@ function fix_patch!(phase, delta, changed, box_lo, box_hi, interior, mag, mask, 
     end
     any(free) || return
 
-    if lmode == :relocate
-        relocate_patch!(φ, free, valid, mag, box_lo)
-    else
-        φ0 = copy(φ)
-        W = zeros(Float64, 3, bsz...)
-        D = zeros(Float64, 3, bsz...)
-        edge_terms!(W, D, phase, mag, box_lo, valid, lmode, sigma, maxmag, epsilon)
-        solve_lsq!(φ, free, W, D)
-        taper > 0 && taper_correction!(φ, φ0, inner, taper, taper_step)
-    end
+    φ0 = copy(φ)
+    W = zeros(Float64, 3, bsz...)
+    D = zeros(Float64, 3, bsz...)
+    edge_terms!(W, D, phase, mag, box_lo, valid, lmode, sigma, maxmag, epsilon)
+    solve_lsq!(φ, free, W, D)
+    taper > 0 && taper_correction!(φ, φ0, inner, taper, taper_step)
 
     for L in CartesianIndices(bsz)
         (free[L] && isfinite(φ[L])) || continue

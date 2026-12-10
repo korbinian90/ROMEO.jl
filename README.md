@@ -78,7 +78,7 @@ In the same data this leaves 30500 instead of 399000 vortex lines, the largest o
 The phase can also be treated locally, which keeps the result bit-identical outside of small patches around the vortex lines:
 
 ```julia
-info = fix_singularities!(unwrapped; mag, mode=:relocate, voxelsize=(0.5, 0.5, 0.5),
+info = fix_singularities!(unwrapped; mag, mode=:cascade, voxelsize=(0.5, 0.5, 0.5),
                           dilate_mm=1, pad_mm=1, gate_radius_mm=2)
 info.nfixed, info.nskipped, info.nchanged
 info.delta   # the applied correction, φ_corrected - φ_ROMEO
@@ -87,16 +87,15 @@ info.weights # reliability weights, 0 in the patches and on untreated loops
 
 Which mode to use:
 
-- `relocate` (default) stays congruent: inside the patch the phase is grown again from the fixed voxels around it with magnitude weights, so the output only differs from ROMEO by multiples of 2π and the unavoidable branch cut moves from the tissue into the signal void. Use it for SWI and for QSM.
-- `mask` only detects. Together with the reliability weights it is the other choice for QSM.
-- `cascade`, `lsq` and `smooth` remove the jump by a local least-squares solve. The output is then not congruent inside the patch; these modes are meant for display. A smooth (C1) taper (`taper`, `taper_mm`) joins the correction to the surrounding phase, so Laplacian based background removal does not see a sheet of sources at the patch edge.
+- `mask` only detects. Together with the reliability weights it is the choice for QSM.
+- `cascade` (default), `lsq` and `smooth` remove the jump by a local least-squares solve. The output is then not congruent inside the patch; these modes are meant for display and SWI. A smooth (C1) taper (`taper`, `taper_mm`) joins the correction to the surrounding phase, so Laplacian based background removal does not see a sheet of sources at the patch edge.
 - `inpaint` replaces the patch with a harmonic function. Never use it for QSM: a harmonic field means "no source here", but the vein is the source.
 
 For QSM, use the weights (`info.weights`, `singularity_weights.nii`) as a data term weight, and fit a multi-echo field map with zero weight for the unreliable echoes of a voxel, so that it takes its field from the echoes before the ring appears.
 
 For 4D input (echoes or repetitions) the vortex lines of all volumes are detected first, and with `persistence=true` (default) only loops that reappear within `persistence_radius` of a loop in an adjacent volume are treated: a ring around a vein persists over the later echoes or over the repetitions, noise residues do not. A loop is only treated if it touches a signal void, which is defined locally (`gate=:local`): darker than `mag_threshold` times the maximum magnitude within `gate_radius`, so receive coil shading and the T2* decay of late echoes do not move the gate. All margins can be given in voxels (`dilate`, `pad`, `taper`, `persistence_radius`, `gate_radius`) or, with `voxelsize`, in mm (`dilate_mm`, ...), which gives per-dimension margins for anisotropic voxels.
 
-On the command line, `--fix-singularities [off|mask|relocate|cascade|smooth|lsq|inpaint]` (default `off`) takes the voxel size from the NIfTI header and uses 1 mm for dilation, padding, taper and persistence radius and 2 mm for the void gate. The main output stays congruent unless a non-congruent mode is chosen. Side outputs are `singularities.nii`, `branchcuts.nii`, `singularity_weights.nii`, for the correcting modes `phase_correction.nii` and `singularities_corrected.nii`, and with `-B` `B0_unreliable.nii`, which marks the voxels where no echo was reliable and the unweighted field was kept. `--singularity-sigma` sets the detection smoothing described above. Loops that are too long, too large or that are not in a signal void are only marked, never modified, which protects real pathology (microbleeds, implants).
+On the command line, `--fix-singularities [off|mask|cascade|smooth|lsq|inpaint]` (default `off`) takes the voxel size from the NIfTI header and uses 1 mm for dilation, padding, taper and persistence radius and 2 mm for the void gate. Only the correcting modes change the main output. Side outputs are `singularities.nii`, `branchcuts.nii`, `singularity_weights.nii`, for the correcting modes `phase_correction.nii` and `singularities_corrected.nii`, and with `-B` `B0_unreliable.nii`, which marks the voxels where no echo was reliable and the unweighted field was kept. `--singularity-sigma` sets the detection smoothing described above. Loops that are too long, too large or that are not in a signal void are only marked, never modified, which protects real pathology (microbleeds, implants).
 
 A caveat on the correcting modes: they only work where the vortex line and its branch cut can be enclosed by a small patch. In single-run 0.35 mm 7T data the branch cut surface itself percolates (20 million faces with a jump above π inside the brain mask), so almost every patch is rejected by the size limit and the number of remaining jumps is unchanged. There the honest answer is `mask` - mark the voxels and downweight them in the inversion - or better SNR (averaging, denoising) before unwrapping. The correcting modes are aimed at data where the singularities are isolated.
 

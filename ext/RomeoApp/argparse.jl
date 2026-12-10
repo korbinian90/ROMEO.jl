@@ -149,16 +149,14 @@ function getargs(args::AbstractVector, version)
             arg_type = Float64
             default = 0.0
         "--fix-singularities"
-            help = """off | mask | relocate | cascade | smooth | lsq | inpaint.
+            help = """off | mask | cascade | smooth | lsq | inpaint.
                 EXPERIMENTAL! Detects phase singularities (residues, the vortex
                 lines that typically encircle veins in high resolution data)
                 and writes them to singularities.nii and branchcuts.nii.
                 "mask" only detects, the mask can be used as a data term weight
                 for QSM. The other options additionally treat a small patch
                 around every singularity, everything outside the patch stays
-                bit-identical. "relocate" keeps the unwrapping congruent and
-                moves the unavoidable branch cut into the signal void, use it
-                for QSM and SWI. "cascade", "lsq" and "smooth" remove the jump
+                bit-identical. "cascade", "lsq" and "smooth" remove the jump
                 by a local least-squares solve and "inpaint" replaces the patch
                 harmonically; these are not congruent and only meant for
                 display. The applied correction is written to

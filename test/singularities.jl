@@ -68,16 +68,6 @@ for mode in (:lsq, :inpaint, :smooth, :cascade)
     @test 0 < info.nchanged < length(uw) / 3
 end
 
-## :relocate stays congruent, the residues stay as well
-uw = unwrap(ring)
-orig = copy(uw)
-info = fix_singularities!(uw; mode=:relocate)
-@test info.nfixed == 1
-@test maximum(congruence_error(uw, orig)) < 1e-4
-@test uw[.!info.changed] == orig[.!info.changed] # bit identical outside
-@test all(d -> abs(rem2pi(d, RoundNearest)) < 1e-4, info.delta)
-@test residues(uw) == residues(orig)
-
 ## :mask only detects, :off does nothing at all
 uw = unwrap(ring)
 orig = copy(uw)
@@ -156,7 +146,7 @@ brute = [maximum(filter(isfinite, A[max(1, I[1] - r[1]):min(9, I[1] + r[1]),
 
 ## reliability weights: 0 in the patch interiors and on unhandled loops
 uw = unwrap(ring)
-for mode in (:relocate, :mask, :inpaint)
+for mode in (:cascade, :mask, :inpaint)
     info = fix_singularities!(copy(uw); mode)
     @test info.weights isa Array{Float32,3} && size(info.weights) == sz
     @test all(info.weights[singularity_mask(s)] .== 0)
@@ -165,7 +155,7 @@ for mode in (:relocate, :mask, :inpaint)
     @test info.weights[1, 1, 1] == 1 && info.weights[end, end, end] == 1
     @test 0 < count(iszero, info.weights) < length(uw) / 3
 end
-info = fix_singularities!(copy(uw); mode=:relocate, max_loop_length=10) # only marked
+info = fix_singularities!(copy(uw); mode=:cascade, max_loop_length=10) # only marked
 @test findall(iszero, info.weights) == findall(singularity_mask(s))
 @test all(fix_singularities!(copy(uw); mode=:off).weights .== 1)
 
@@ -220,26 +210,6 @@ top_decile = ph.mag .≥ quantile(vec(ph.mag), 0.9)
 align(x) = x .- 2π * round(median(x .- truth) / 2π)
 rmse(x) = sqrt(sum(abs2, align(x) .- truth) / length(x))
 @test rmse(uw) < 0.7 * rmse(orig)
-
-## :relocate moves the cut out of the tissue without leaving congruence
-bright = ph.mag .> mag_median
-for noise in (0.0, 0.03)
-    phn = noise == 0 ? ph : vein_phantom(; noise)
-    uw_romeo = unwrap(phn.phase; mag=phn.mag)
-    uw_rl = copy(uw_romeo)
-    info_rl = fix_singularities!(uw_rl; mag=phn.mag, mode=:relocate)
-    @test info_rl.nfixed > 0
-    @test maximum(congruence_error(uw_rl, uw_romeo)) < 1e-4
-    @test uw_rl[.!info_rl.changed] == uw_romeo[.!info_rl.changed]
-    @test residues(uw_rl) == residues(uw_romeo)
-    area_romeo = weighted_cut_area(uw_romeo, phn.mag; mask=bright)
-    area_rl = weighted_cut_area(uw_rl, phn.mag; mask=bright)
-    total_romeo = weighted_cut_area(uw_romeo, phn.mag)
-    total_rl = weighted_cut_area(uw_rl, phn.mag)
-    @info "weighted cut area, noise=$noise" above_median_romeo=area_romeo above_median_relocate=area_rl total_romeo total_relocate=total_rl
-    @test area_rl ≤ area_romeo
-    @test total_rl < total_romeo
-end
 
 ## detection on the complex-smoothed signal (`sigma`)
 # noise residues annihilate as ± pairs inside the kernel
@@ -301,10 +271,9 @@ end
 @test info_p.npersistent + info_p.ntransient == info_p.nloops
 # only persistent loops are corrected
 uw_p = copy(et.phase)
-info_p = fix_singularities!(uw_p; mag=et.mag, mode=:relocate, gate=:none)
+info_p = fix_singularities!(uw_p; mag=et.mag, mode=:cascade, gate=:none)
 @test info_p.nfixed ≥ 3
-@test maximum(congruence_error(uw_p, et.phase)) < 1e-4
-info_np = fix_singularities!(copy(et.phase); mag=et.mag, mode=:relocate, gate=:none, persistence=false)
+info_np = fix_singularities!(copy(et.phase); mag=et.mag, mode=:cascade, gate=:none, persistence=false)
 @test info_np.ntransient == 0
 @test info_np.nfixed > info_p.nfixed
 
@@ -322,14 +291,6 @@ info4 = fix_singularities!(uw4; mag=mag4, mode=:cascade)
 @test info4.weights[info4.changed] == zeros(Float32, count(info4.changed))
 @test uw4[.!info4.changed] == orig4[.!info4.changed]
 @test info4.nfixed > 0
-
-## :relocate also regrows a patch component without a fixed neighbour
-ring = [atan(z - 3, hypot(x - 4, y - 4) - 1.5) for x in 1:7, y in 1:7, z in 1:5]
-ring[4, 4, 3] += 20π
-uw_ring = copy(ring)
-fix_singularities!(uw_ring; mode=:relocate)
-@test all(abs.(rem2pi.(uw_ring .- ring, RoundNearest)) .< 1e-6)
-@test abs(uw_ring[4, 4, 3] - ring[4, 4, 3]) > 10π
 
 ## detection only needs no magnitude scale
 @test fix_singularities!(zeros(4, 4, 4); mode=:mask, mag=fill(NaN, 4, 4, 4), gate=:none) isa NamedTuple
