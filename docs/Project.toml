@@ -1,3 +1,7 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 ROMEO = "1ea8258b-a15d-4adb-ad20-01632f467a84"
+
+[compat]
+Documenter = "1.20.0"
+ROMEO = "2.0.0"
