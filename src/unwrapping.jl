@@ -142,10 +142,11 @@ unwrap_individual, unwrap_individual!
 
 unwrap_individual(wrapped; keyargs...) = unwrap_individual!(copy(wrapped); keyargs...)
 function unwrap_individual!(wrapped::AbstractArray{T,4}; TEs, keyargs...) where T
+    original = copy(wrapped) # another thread may already have unwrapped the reference echo
     Threads.@threads for i in 1:length(TEs)
         e2 = if (i == 1) 2 else i-1 end
         # per-iteration, so no thread sees another echo's magnitude
-        args = echo_keyargs(keyargs, i, wrapped[:,:,:,e2], TEs[[i,e2]])
+        args = echo_keyargs(keyargs, i, original[:,:,:,e2], TEs[[i,e2]])
         unwrap!(view(wrapped,:,:,:,i); args...)
     end
     if haskey(keyargs, :correctglobal) && keyargs[:correctglobal]

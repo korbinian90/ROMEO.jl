@@ -22,4 +22,14 @@ for _ in 1:5
     @test unwrap_individual(phase; TEs, mag) == reference
 end
 
+# The reference echo is the wrapped input, for any number of threads. Three echoes per thread,
+# so that one thread unwraps echoes 1 to 3 in order and a reused, unwrapped reference is caught.
+TEs = 4.0 .* (1:3Threads.nthreads())
+phase = [rem2pi(3sin(37x + 11y^2 + 5e * x * y) + e * x, RoundNearest) for x in 1:8, y in 1:8, z in 1:1, e in eachindex(TEs)]
+individual = unwrap_individual(phase; TEs)
+for i in eachindex(TEs)
+    e2 = i == 1 ? 2 : i - 1
+    @test individual[:,:,:,i] == unwrap(phase[:,:,:,i]; phase2=phase[:,:,:,e2], TEs=TEs[[i, e2]])
+end
+
 end
