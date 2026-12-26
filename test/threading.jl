@@ -22,4 +22,13 @@ for _ in 1:5
     @test unwrap_individual(phase; TEs, mag) == reference
 end
 
+# The reference echo is the wrapped input, for any number of threads. An already unwrapped
+# reference changes the result here and is always caught with one thread.
+phase = [rem2pi(3sin(37x + 11y^2 + 5e * x * y) + e * x, RoundNearest) for x in 1:8, y in 1:8, z in 1:1, e in 1:3]
+individual = unwrap_individual(phase; TEs)
+for i in eachindex(TEs)
+    e2 = i == 1 ? 2 : i - 1
+    @test individual[:,:,:,i] == unwrap(phase[:,:,:,i]; phase2=phase[:,:,:,e2], TEs=TEs[[i, e2]])
+end
+
 end
