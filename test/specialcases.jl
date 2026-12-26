@@ -38,4 +38,21 @@ dim_test(10rand(50,20))
 dim_test(10rand(15,20,10))
 dim_test(10rand(7,9,10,3); TEs=ones(3))
 
+## linear unwrapping extrapolates only from spatial neighbors
+# all neighbors differ by less than pi
+truth = reshape(Float32[5.2, 2.3, -0.6, 2.6, 4.2, 1.3, 1.5, 1.1, 0.6], 3, 3, 1)
+for dims in [(1, 2, 3), (3, 1, 2), (2, 3, 1)], wrap_addition in [0, 1]
+    phase_uw = permutedims(truth, dims)
+    unwrapped = unwrap(rem2pi.(phase_uw, RoundNearest); wrap_addition)
+    @test unwrapped .- unwrapped[1] ≈ phase_uw .- phase_uw[1]
+end
+sz = (3, 4, 5)
+linear = LinearIndices(sz)
+for voxel in CartesianIndices(sz), dim in 1:3, step in [-1, 1]
+    offset = CartesianIndex(ntuple(i -> i == dim ? step : 0, 3))
+    checkbounds(Bool, linear, voxel + offset) || continue
+    @test ROMEO.hasvoxelbehind(linear[voxel], linear[voxel + offset], sz, ROMEO.getdimoffsets(linear), dim) ==
+        checkbounds(Bool, linear, voxel - offset)
+end
+
 end
