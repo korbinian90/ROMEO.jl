@@ -29,7 +29,7 @@ function grow_region_unwrap!(
         edge = dequeue!(pqueue)
         oldvox, newvox = getvoxelsfromedge(edge, visited, dimoffsets)
         if visited[newvox] == 0
-            unwrapedge!(wrapped, oldvox, newvox, visited, wrap_addition)
+            unwrapedge!(wrapped, oldvox, newvox, visited, wrap_addition, dimoffsets, getdimfromedge(edge))
             visited[newvox] = visited[oldvox]
             for i in 1:6 # 6 directions
                 e = getnewedge(newvox, notvisited, dimoffsets, i)
@@ -61,10 +61,16 @@ getdimfromedge(edge) = (edge - 1) % 3 + 1
 getfirstvoxfromedge(edge) = div(edge - 1, 3) + 1
 getedgeindex(leftvoxel, dim) = dim + 3(leftvoxel-1)
 
-function unwrapedge!(wrapped, oldvox, newvox, visited, x)
+# false if the voxel behind oldvox would be in an adjacent row or slice
+function hasvoxelbehind(oldvox, newvox, sz, stridelist, dim)
+    pos = div(oldvox - 1, stridelist[dim]) % sz[dim]
+    return newvox > oldvox ? pos > 0 : pos < sz[dim] - 1
+end
+
+function unwrapedge!(wrapped, oldvox, newvox, visited, x, stridelist, dim)
     oo = 2oldvox - newvox
     d = 0
-    if checkbounds(Bool, wrapped, oo) && visited[oo] != 0 # neighbor behind is visited
+    if hasvoxelbehind(oldvox, newvox, size(wrapped), stridelist, dim) && visited[oo] != 0 # neighbor behind is visited
         v = wrapped[oldvox] - wrapped[oo]
         d = if v < -x # threshold
             -x
