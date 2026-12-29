@@ -128,12 +128,13 @@ function getechoes(opts::RomeoOptions, neco)
     return (1:neco)[echoes] # throws BoundsError for an echo out of range
 end
 
-# A number or a vector of numbers, as a vector
+# A number or a vector of numbers, as a vector. Always Float64: a compiled program
+# contains everything that uses the numbers once per type.
 function parse_numbers(strs)
     parsed = MriResearchTools.parse_array(strs)
-    parsed isa Int && return [parsed]
+    parsed isa Int && return [Float64(parsed)]
     parsed isa Float64 && return [parsed]
-    parsed isa Vector{Int} && return parsed
+    parsed isa Vector{Int} && return Float64.(parsed)
     parsed isa Vector{Float64} && return parsed
     throw(ArgumentError("\"$(join(strs, " "))\" is not a number or an array of numbers"))
 end
@@ -141,7 +142,7 @@ end
 function getTEs(opts::RomeoOptions, neco, echoes)
     if isempty(opts.echo_times)
         if neco == 1 || length(echoes) == 1
-            return [1]
+            return [1.0]
         else
             error("multi-echo data is used, but no echo times are given. Please specify the echo times using the -t option.")
         end
@@ -159,7 +160,7 @@ end
 
 function get_phase_offset_smoothing_sigma(opts::RomeoOptions)
     if isempty(opts.phase_offset_smoothing_sigma_mm)
-        return [7, 7, 7]
+        return [7.0, 7.0, 7.0]
     end
     return parse_numbers(opts.phase_offset_smoothing_sigma_mm)
 end
