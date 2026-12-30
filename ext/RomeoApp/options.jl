@@ -125,7 +125,7 @@ Base.@kwdef mutable struct RomeoOptions
     number_of_echoes::Int = 0
     multi_channel::Bool = false
     echoes::Vector{Int} = Int[]
-    TEs::Union{Vector{Int},Vector{Float64}} = Int[]
+    TEs::Vector{Float64} = Float64[]
 end
 
 one(v::CLI.Values, key, default::String) = haskey(v, key) ? v[key][1] : default
